@@ -141,24 +141,20 @@ class ChatListViewModel @Inject constructor(
             )
         }
 
-        // Filter out messages that already exist in local database
+        if (newMessages.isEmpty()) return
+
+        // The callback counts only messages this device has not stored yet.
         val trulyNewMessages = chatSessionRepository.filterExistingMessages(newMessages)
         Timber.tag("ChatListViewModel").d("previewMessages: After filtering, ${trulyNewMessages.size} truly new messages")
-
-        if (trulyNewMessages.isEmpty()) {
-            Timber.tag("ChatListViewModel").d("previewMessages: No truly new messages, returning")
-            return // No truly new messages
+        if (trulyNewMessages.isNotEmpty()) {
+            onNewMessageCallback?.invoke(trulyNewMessages.size)
         }
 
-        // Notify callback about new messages found
-        onNewMessageCallback?.invoke(trulyNewMessages.size)
-
-        // Note: checkNewMessages already filters to only incoming messages and updates timestamps
-        // So trulyNewMessages contains only incoming messages with updated timestamps
-
-        // Create sessions for new messages but don't insert the messages
+        // Unread marks follow the server's unread list, not whether this device has
+        // stored the message: the server sync stores each chat's newest message,
+        // which may be one still unread. Opening a chat marks it read on the server.
         val updatedSessions =
-            chatSessionRepository.mergeMessagesWithSessions(chatSessions.value, trulyNewMessages)
+            chatSessionRepository.mergeMessagesWithSessions(chatSessions.value, newMessages)
 
         // Update chat session database (create empty sessions)
         updatedSessions.forEach { chatSession ->
@@ -190,11 +186,7 @@ class ChatListViewModel @Inject constructor(
         enhancedSessions.forEach { chatSession ->
             val existingSession = existingSessionsMap[chatSession.receiptId]
             if (existingSession != null) {
-                // Check if we should update (different message ID or newer timestamp)
-                // Message ID comparison is more reliable since all incoming messages get same currentTime
-                val isDifferentMessage = chatSession.lastMessage.id != existingSession.lastMessage.id
-                val isNewerTimestamp = chatSession.lastMessage.timestamp > existingSession.lastMessage.timestamp
-                if (isDifferentMessage || isNewerTimestamp) {
+                if (chatSession != existingSession) {
                     val index = updatedChatSessions.indexOf(existingSession)
                     if (index >= 0) {
                         Timber.tag("ChatListViewModel").d("previewMessages: Updating session for receiptId=${chatSession.receiptId}, oldMessageId=${existingSession.lastMessage.id}, newMessageId=${chatSession.lastMessage.id}")

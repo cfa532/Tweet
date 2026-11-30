@@ -276,9 +276,6 @@ class ChatViewModel @AssistedInject constructor(
         attachmentUri: Uri,
         context: Context
     ) {
-        // Show sending status toast
-        _toastMessage.value = context.getString(R.string.uploading_attachment_background)
-
         // Get or create session ID for this conversation
         val sessionId = chatSessionRepository.getOrCreateSessionId(appUser.mid, receiptId)
         

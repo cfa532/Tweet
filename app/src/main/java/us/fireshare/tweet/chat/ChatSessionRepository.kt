@@ -325,22 +325,22 @@ class ChatSessionRepository @Inject constructor(
                     )
                 )
             } else {
-                // Update existing session if message ID is different (new message) or if timestamp is newer
-                // Message ID comparison is more reliable since previewMessages sets all incoming messages to same currentTime
-                val isDifferentMessage = msg.id != existingSession.lastMessage.id
-                val isNewerTimestamp = msg.timestamp > existingSession.lastMessage.timestamp
-                if (isDifferentMessage || isNewerTimestamp) {
+                // Mark the session unread. Its preview moves to the unread message only
+                // if that is newer: a reply sent later from another device stays shown.
+                val isNewer = msg.timestamp > existingSession.lastMessage.timestamp
+                val index = updatedSessions.indexOf(existingSession)
+                if (index >= 0 && (isNewer || !existingSession.hasNews)) {
                     Timber.tag("ChatSessionRepository").d(
-                        "mergeMessagesWithSessions: Updating existing session for partnerId=$partnerId, " +
-                                "oldMessageId=${existingSession.lastMessage.id}, newMessageId=${msg.id}"
+                        "mergeMessagesWithSessions: Marking session unread for partnerId=$partnerId, newer=$isNewer"
                     )
-                    val index = updatedSessions.indexOf(existingSession)
-                    if (index >= 0) {
-                        updatedSessions[index] = existingSession.copy(
+                    updatedSessions[index] = if (isNewer) {
+                        existingSession.copy(
                             lastMessage = msg.copy(sessionId = existingSession.id),
                             timestamp = msg.timestamp,
                             hasNews = true
                         )
+                    } else {
+                        existingSession.copy(hasNews = true)
                     }
                 }
             }

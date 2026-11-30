@@ -119,12 +119,10 @@ fun ChatListScreen(
             BadgeStateManager.updateBadgeCount(count)
         }
         
-        // Every time the list appears: check for unread messages to mark, then bring
-        // each chat's preview up to the server's newest message (sent or received,
-        // from any device). The unread check comes first because it marks only
-        // messages this device has not stored, and the sync stores each newest one.
+        // Every time the list appears: bring each chat's preview up to the server's
+        // newest message (sent or received, from any device), then check for unread
+        // messages to mark.
         withContext(Dispatchers.IO) {
-            viewModel.previewMessages()
             if (!appUser.isGuest()) {
                 try {
                     viewModel.syncConversationsFromServer()
@@ -134,6 +132,7 @@ fun ChatListScreen(
                     Timber.tag("ChatListScreen").e(e, "Error syncing chats from the server")
                 }
             }
+            viewModel.previewMessages()
         }
         
         // Add a small delay before starting periodic fetching to avoid immediate recompositions
