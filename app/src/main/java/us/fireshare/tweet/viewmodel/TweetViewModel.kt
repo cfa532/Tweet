@@ -58,7 +58,8 @@ import java.util.concurrent.TimeUnit
 
 // Fixed deep-link domain: iOS/Android open the app for these links; the
 // Cloudflare Worker sends browsers to the web app. See DEEPLINKING.md.
-private const val SHARE_DEEPLINK_DOMAIN = "http://dtweet.com"
+// Internal so chat attachment links fall back to the same domain.
+internal const val SHARE_DEEPLINK_DOMAIN = "http://dtweet.com"
 
 private val IPV4_HOST = Regex("""^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$""")
 

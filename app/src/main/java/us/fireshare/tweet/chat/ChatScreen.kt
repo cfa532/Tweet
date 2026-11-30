@@ -1,6 +1,22 @@
 package us.fireshare.tweet.chat
 
 import android.content.ClipData
+import android.content.Context
+import android.content.Intent
+import android.os.Environment
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.LocalActivity
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.Share
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
+import us.fireshare.tweet.ActivityViewModel
+import us.fireshare.tweet.datamodel.MimeiFileType
+import us.fireshare.tweet.tweet.downloadFile
+import us.fireshare.tweet.viewmodel.SHARE_DEEPLINK_DOMAIN
 import android.content.ClipboardManager
 import android.net.Uri
 import android.os.Build
@@ -721,6 +737,15 @@ fun ChatItem(
                 // Second row: Media preview grid (if attachments exist)
                 message.attachments?.let { attachments ->
                     if (attachments.isNotEmpty()) {
+                    // Long-press menu (Save / Share). The multi-attachment layout
+                    // names no single file, so it only applies to one attachment.
+                    val menuAttachment = attachments.singleOrNull()
+                    var attachmentMenuExpanded by remember { mutableStateOf(false) }
+                    Box(
+                        modifier = if (menuAttachment != null) {
+                            Modifier.onAttachmentLongPress { attachmentMenuExpanded = true }
+                        } else Modifier
+                    ) {
                         // Check if all attachments are documents
                         val allDocuments = attachments.all { 
                             val type = us.fireshare.tweet.widget.inferMediaTypeFromAttachment(it)
@@ -754,6 +779,14 @@ fun ChatItem(
                                 )
                             }
                         }
+                        if (menuAttachment != null) {
+                            ChatAttachmentMenu(
+                                attachment = menuAttachment,
+                                expanded = attachmentMenuExpanded,
+                                onDismiss = { attachmentMenuExpanded = false }
+                            )
+                        }
+                    }
                     }
                 }
                 
@@ -812,6 +845,117 @@ fun ChatItem(
         // Timestamps only appear as the centered divider in the message list when
         // two consecutive messages are more than an hour apart.
     }
+}
+
+/**
+ * Calls [onLongPress] when the attachment is held. It watches the Initial pass because
+ * the image, video and document views below consume the press in their own tap
+ * handlers, so a normal detector here would never fire. Once the long press fires,
+ * the rest of the gesture is consumed so the attachment's tap action does not also
+ * run on release. Moving past the touch slop (a scroll) cancels it.
+ */
+private fun Modifier.onAttachmentLongPress(onLongPress: () -> Unit): Modifier =
+    pointerInput(Unit) {
+        awaitEachGesture {
+            val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+            var cancelled = false
+            val timedOut = withTimeoutOrNull(viewConfiguration.longPressTimeoutMillis) {
+                while (!cancelled) {
+                    val change = awaitPointerEvent(PointerEventPass.Initial)
+                        .changes.firstOrNull { it.id == down.id }
+                    cancelled = change == null || !change.pressed || change.isConsumed ||
+                        (change.position - down.position).getDistance() > viewConfiguration.touchSlop
+                }
+            } == null
+            if (timedOut) {
+                onLongPress()
+                do {
+                    val event = awaitPointerEvent(PointerEventPass.Initial)
+                    event.changes.forEach { it.consume() }
+                } while (event.changes.any { it.pressed })
+            }
+        }
+    }
+
+@Composable
+private fun ChatAttachmentMenu(
+    attachment: MimeiFileType,
+    expanded: Boolean,
+    onDismiss: () -> Unit
+) {
+    val context = LocalContext.current
+    val activityViewModel: ActivityViewModel = hiltViewModel(LocalActivity.current as ComponentActivity)
+    DropdownMenu(expanded = expanded, onDismissRequest = onDismiss) {
+        // An HLS video is a playlist package, not a single downloadable file.
+        if (attachment.type != MediaType.HLS_VIDEO) {
+            DropdownMenuItem(
+                text = { Text(stringResource(R.string.save)) },
+                leadingIcon = { Icon(Icons.Filled.Download, contentDescription = null) },
+                onClick = {
+                    onDismiss()
+                    saveChatAttachment(context, attachment)
+                }
+            )
+        }
+        DropdownMenuItem(
+            text = { Text(stringResource(R.string.share)) },
+            leadingIcon = { Icon(Icons.Filled.Share, contentDescription = null) },
+            onClick = {
+                onDismiss()
+                shareChatAttachmentLink(context, attachment, activityViewModel.systemDomainToShare.value)
+            }
+        )
+    }
+}
+
+/** Saves the original file with the system download manager: images to Pictures,
+ *  videos to Movies, audio to Music, everything else to Downloads. */
+private fun saveChatAttachment(context: Context, attachment: MimeiFileType) {
+    val url = us.fireshare.tweet.HproseInstance.getMediaUrl(attachment.mid, appUser.baseUrl) ?: return
+    val type = inferMediaTypeFromAttachment(attachment)
+    val directory = when (type) {
+        MediaType.Image -> Environment.DIRECTORY_PICTURES
+        MediaType.Video -> Environment.DIRECTORY_MOVIES
+        MediaType.Audio -> Environment.DIRECTORY_MUSIC
+        else -> Environment.DIRECTORY_DOWNLOADS
+    }
+    val fileName = attachment.fileName?.trim()?.substringAfterLast('/')?.takeIf { it.isNotEmpty() }
+        ?: "${attachment.mid}.${defaultExtension(type)}"
+    downloadFile(context, url, fileName, directory)
+}
+
+private fun defaultExtension(type: MediaType): String = when (type) {
+    MediaType.Image -> "jpg"
+    MediaType.Video -> "mp4"
+    MediaType.Audio -> "m4a"
+    MediaType.PDF -> "pdf"
+    MediaType.Word -> "docx"
+    MediaType.Excel -> "xlsx"
+    MediaType.PPT -> "pptx"
+    MediaType.Zip -> "zip"
+    MediaType.Txt -> "txt"
+    MediaType.Html -> "html"
+    MediaType.HLS_VIDEO, MediaType.Unknown -> "bin"
+}
+
+/**
+ * Shares the attachment's link on the share domain from Settings (the user's own
+ * domain, else the backend's, else dtweet.com), in the same /ipfs/ or /mm/ form the
+ * app itself downloads from.
+ */
+private fun shareChatAttachmentLink(context: Context, attachment: MimeiFileType, systemDomain: String?) {
+    var domain = appUser.domainToShare?.trim()?.takeIf { it.isNotEmpty() }
+        ?: systemDomain?.trim()?.takeIf { it.isNotEmpty() }
+        ?: SHARE_DEEPLINK_DOMAIN
+    if (!domain.startsWith("http://") && !domain.startsWith("https://")) {
+        domain = "http://$domain"
+    }
+    val link = us.fireshare.tweet.HproseInstance.getMediaUrl(attachment.mid, domain.trimEnd('/')) ?: return
+    val sendIntent = Intent(Intent.ACTION_SEND).apply {
+        putExtra(Intent.EXTRA_TEXT, link)
+        type = "text/plain"
+    }
+    context.startActivity(Intent.createChooser(sendIntent, null))
 }
 
 @Composable

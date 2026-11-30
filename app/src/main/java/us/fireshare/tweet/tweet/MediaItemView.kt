@@ -463,12 +463,19 @@ fun BlobLink(
 }
 
 
-fun downloadFile(context: Context, url: String, fileName: String) {
+/** Saves [url] to the public [directory] (Downloads by default; chat attachments pass
+ *  Pictures/Movies/Music so the file shows up in the gallery or music apps). */
+fun downloadFile(
+    context: Context,
+    url: String,
+    fileName: String,
+    directory: String = Environment.DIRECTORY_DOWNLOADS
+) {
     val request = DownloadManager.Request(url.toUri())
         .setTitle(fileName)
         .setDescription(context.getString(R.string.downloading_file))
         .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
-        .setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, fileName)
+        .setDestinationInExternalPublicDir(directory, fileName)
 
     val downloadManager = context.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
     downloadManager.enqueue(request)
