@@ -13,6 +13,8 @@ import dagger.assisted.Assisted
 import dagger.assisted.AssistedFactory
 import dagger.assisted.AssistedInject
 import dagger.hilt.android.lifecycle.HiltViewModel
+import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -25,6 +27,7 @@ import us.fireshare.tweet.HproseInstance.appUser
 import us.fireshare.tweet.R
 import us.fireshare.tweet.chat.ChatRepository
 import us.fireshare.tweet.chat.ChatSessionRepository
+import us.fireshare.tweet.chat.chatErrorMessage
 import us.fireshare.tweet.datamodel.ChatMessage
 import us.fireshare.tweet.datamodel.MimeiId
 import us.fireshare.tweet.datamodel.TW_CONST
@@ -39,7 +42,8 @@ import us.fireshare.tweet.service.SendChatMessageWorker
 class ChatViewModel @AssistedInject constructor(
     @Assisted val receiptId: MimeiId,
     private val chatRepository: ChatRepository,
-    private val chatSessionRepository: ChatSessionRepository
+    private val chatSessionRepository: ChatSessionRepository,
+    @param:ApplicationContext private val appContext: Context
     ): ViewModel() {
     private val _chatMessages = MutableStateFlow<List<ChatMessage>>(emptyList())
     val chatMessages: StateFlow<List<ChatMessage>> get() = _chatMessages.asStateFlow()
@@ -60,8 +64,22 @@ class ChatViewModel @AssistedInject constructor(
     private val _isLoadingOlderMessages = MutableStateFlow(false)
     val isLoadingOlderMessages: StateFlow<Boolean> get() = _isLoadingOlderMessages.asStateFlow()
 
-    private val _hasMoreMessages = MutableStateFlow(true)
-    val hasMoreMessages: StateFlow<Boolean> get() = _hasMoreMessages.asStateFlow()
+    /** Where paging back stands on the server once the local cache is used up. */
+    enum class ServerHistory {
+        MORE,          // the server may hold older messages
+        FAILED,        // the last request failed; a pull retries it
+        REACHED_START  // nothing older is stored
+    }
+
+    // Older messages come from the local cache first, then from the account's root
+    // node, paged back from the oldest message held here.
+    private val _serverHistory = MutableStateFlow(ServerHistory.MORE)
+    val serverHistory: StateFlow<ServerHistory> get() = _serverHistory.asStateFlow()
+
+    // Set when a restore from the server already reached the conversation start.
+    // The screen shows only the newest cached messages, so the start is reported
+    // once paging has also used up the cache, without asking the server again.
+    private var restoreReachedStart = false
 
     // State to trigger scroll to bottom when current user sends a message
     private val _shouldScrollToBottom = MutableStateFlow(false)
@@ -69,6 +87,14 @@ class ChatViewModel @AssistedInject constructor(
 
     companion object {
         private const val MESSAGES_PER_PAGE = 10  // Load only 10 most recent messages initially
+        private const val OLDER_PAGE_SIZE = 20
+
+        /**
+         * Identifies a message across its local and server copies. A message this
+         * device sent keeps a local id, but the server copy carries the same author
+         * and millisecond timestamp.
+         */
+        private fun historyKey(message: ChatMessage) = "${message.authorId}|${message.timestamp}"
         
         /**
          * Helper function to check if a message is new (not already in the list)
@@ -93,11 +119,10 @@ class ChatViewModel @AssistedInject constructor(
                 Timber.tag("ChatViewModel").d("No cached user found, using placeholder")
             }
             
-            // Load messages from database (fast)
-            _chatMessages.value = loadLatestMessages(receiptId)
-                .sortedBy { it.timestamp }
-            Timber.tag("ChatViewModel").d("Loaded ${_chatMessages.value.size} messages from database")
-            
+            // Messages are loaded by the chat screen (loadMessagesForScreen), not here:
+            // chat list rows create this view model too, only for the recipient, and
+            // loading here raced the screen's restore from the server.
+
             // Fetch fresh user data from network in background (slow)
             // This runs asynchronously and doesn't block the screen from appearing
             viewModelScope.launch(Dispatchers.IO) {
@@ -390,6 +415,78 @@ class ChatViewModel @AssistedInject constructor(
     }
 
     /**
+     * Loads the newest cached messages when the chat screen appears. A conversation
+     * this device holds nothing of (a reinstall, or another device) may still be on
+     * the account's root node: its two newest pages are restored first. The unread
+     * fetch that follows overlaps them only in messages with the same server id,
+     * which it skips.
+     */
+    suspend fun loadMessagesForScreen() {
+        val hadCachedMessages = chatSessionRepository.hasCachedMessages(receiptId)
+        if (!hadCachedMessages) {
+            try {
+                val restored = chatSessionRepository.restoreRecentMessages(receiptId)
+                // The restore stops at a short page, so fewer than two full pages
+                // means it reached the start of the conversation.
+                if (restored.size < 2 * ChatSessionRepository.HISTORY_PAGE_SIZE) {
+                    restoreReachedStart = true
+                }
+                if (restored.isNotEmpty()) {
+                    chatSessionRepository.updateChatSession(appUser.mid, receiptId, hasNews = false)
+                    chatListViewModel?.updateSession(
+                        chatSessionRepository.getSession(receiptId)?.lastMessage, hasNews = false
+                    )
+                }
+                Timber.tag("ChatViewModel").d("Restored ${restored.size} messages from the server")
+            } catch (e: Exception) {
+                Timber.tag("ChatViewModel").e(e, "Error restoring messages from the server")
+            }
+        }
+        reloadMessagesFromDatabase()
+        if (hadCachedMessages) mergeNewestServerPage()
+    }
+
+    /**
+     * Messages from this account's other devices, in either direction, reach this
+     * device only through the server's copy of the conversation: merge its newest
+     * page. Runs before the unread fetch, which still marks the chat read. (A
+     * conversation restored from the server already has this page.)
+     */
+    private suspend fun mergeNewestServerPage() {
+        try {
+            val newest = HproseInstance.fetchChatHistory(receiptId, page = 0, pageSize = OLDER_PAGE_SIZE)
+            val unseen = unseenServerMessages(newest)
+            if (unseen.isNotEmpty()) {
+                // Keep the shown window's start; unseen messages older than it wait
+                // in the cache for scrolling up.
+                _chatMessages.update { messages ->
+                    val windowStart = messages.firstOrNull()?.timestamp ?: Long.MIN_VALUE
+                    (messages + unseen.filter { it.timestamp >= windowStart }).sortedBy { it.timestamp }
+                }
+                _shouldScrollToBottom.value = true
+            }
+            Timber.tag("ChatViewModel").d("Merged ${unseen.size} messages from the server's newest page")
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Timber.tag("ChatViewModel").e(e, "Error syncing the newest messages from the server")
+        }
+    }
+
+    /**
+     * The messages of a server page this device does not hold yet, saved to the
+     * local cache. Matched by author and millisecond timestamp ([historyKey]),
+     * because a message sent from this device keeps its local id.
+     */
+    private suspend fun unseenServerMessages(batch: List<ChatMessage>): List<ChatMessage> {
+        val known = (chatRepository.loadAllMessagesBySession(receiptId) + _chatMessages.value)
+            .mapTo(mutableSetOf()) { historyKey(it) }
+        val unseen = batch.filter { historyKey(it) !in known }.map { it.copy(sessionId = receiptId) }
+        if (unseen.isNotEmpty()) chatRepository.insertMessages(unseen)
+        return unseen
+    }
+
+    /**
      * Reload messages from database (public method for screen re-entry)
      */
     suspend fun reloadMessagesFromDatabase() {
@@ -404,43 +501,54 @@ class ChatViewModel @AssistedInject constructor(
     }
 
     /**
-     * Load older messages for pull-to-refresh functionality
+     * Prepends one page of older messages when the user scrolls to the top or pulls
+     * down: from the local cache while it has any older than the oldest shown, then
+     * from the server, before the oldest message held. A pull also retries a failed
+     * server request; scrolling does not, so a failure cannot loop.
      */
-    suspend fun loadOlderMessages() {
-        if (_isLoadingOlderMessages.value || !_hasMoreMessages.value) {
-            return
-        }
-
-        _isLoadingOlderMessages.value = true
-
+    suspend fun loadOlderMessages(isPull: Boolean = false) {
+        val currentMessages = _chatMessages.value
+        if (currentMessages.isEmpty()) return
+        // Scrolling and pulling can both ask at once, from background threads.
+        if (!_isLoadingOlderMessages.compareAndSet(expect = false, update = true)) return
         try {
-            val currentMessages = _chatMessages.value
-            if (currentMessages.isEmpty()) {
-                _hasMoreMessages.value = false
+            val oldestTimestamp = currentMessages.minOf { it.timestamp }
+            val localOlder = chatRepository.loadOlderMessagesBySession(receiptId, oldestTimestamp, OLDER_PAGE_SIZE)
+                .map { it.toChatMessage() }
+            if (localOlder.isNotEmpty()) {
+                _chatMessages.update { messages -> (localOlder + messages).sortedBy { it.timestamp } }
                 return
             }
-
-            // Get the oldest message timestamp
-            val oldestTimestamp = currentMessages.minOfOrNull { it.timestamp } ?: 0L
-            
-            // Get session ID for this conversation
-            val sessionId = chatSessionRepository.getOrCreateSessionId(appUser.mid, receiptId)
-
-            val olderMessages = chatRepository.loadOlderMessagesBySession(sessionId, oldestTimestamp, MESSAGES_PER_PAGE)
-            
-            if (olderMessages.size < MESSAGES_PER_PAGE) {
-                _hasMoreMessages.value = false
+            if (restoreReachedStart) {
+                _serverHistory.value = ServerHistory.REACHED_START
+                return
             }
-
-            if (olderMessages.isNotEmpty()) {
-                val newMessages = olderMessages.map { it.toChatMessage() }
-                _chatMessages.update { currentMessages ->
-                    (newMessages + currentMessages).sortedBy { it.timestamp }
+            if (isPull && _serverHistory.value == ServerHistory.FAILED) {
+                _serverHistory.value = ServerHistory.MORE
+            }
+            if (_serverHistory.value != ServerHistory.MORE) return
+            try {
+                val batch = HproseInstance.fetchChatHistory(
+                    receiptId, page = 0, pageSize = OLDER_PAGE_SIZE, before = oldestTimestamp
+                )
+                val older = unseenServerMessages(batch)
+                if (older.isNotEmpty()) {
+                    _chatMessages.update { messages -> (older + messages).sortedBy { it.timestamp } }
                 }
+                // A short page is the start of the conversation. A page that adds
+                // nothing would be asked for again with the same cursor, so it ends
+                // paging too.
+                if (batch.size < OLDER_PAGE_SIZE || older.isEmpty()) {
+                    _serverHistory.value = ServerHistory.REACHED_START
+                }
+                Timber.tag("ChatViewModel").d("Loaded ${older.size} older messages from the server")
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Timber.tag("ChatViewModel").e(e, "Error loading older messages from the server")
+                _serverHistory.value = ServerHistory.FAILED
+                _toastMessage.value = chatErrorMessage(appContext, e, R.string.older_messages_load_failed)
             }
-        } catch (e: Exception) {
-            Timber.tag("ChatViewModel").e(e, "Error loading older messages")
-            _toastMessage.value = "Failed to load older messages: ${e.message}"
         } finally {
             _isLoadingOlderMessages.value = false
         }

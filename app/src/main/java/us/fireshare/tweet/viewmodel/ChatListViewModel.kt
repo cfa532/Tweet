@@ -11,6 +11,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import timber.log.Timber
 import us.fireshare.tweet.HproseInstance
 import us.fireshare.tweet.HproseInstance.appUser
@@ -249,18 +250,75 @@ class ChatListViewModel @Inject constructor(
         }
     }
 
+    private val _isLoadingHistory = MutableStateFlow(false)
+    val isLoadingHistory: StateFlow<Boolean> get() = _isLoadingHistory.asStateFlow()
+
     /**
-     * Delete a chat session from both memory and storage
+     * Rebuilds the chat list from the conversations kept on the account's root
+     * node (after a reinstall, for example). Every conversation gets a session from
+     * its newest message; one with no messages cached on this device also gets its
+     * two newest pages. Unread state is left to the new-message check.
+     * @return how many conversations the server holds
      */
-    fun deleteChatSession(receiptId: String) {
-        viewModelScope.launch(Dispatchers.IO) {
-            // Remove from memory first
+    suspend fun loadChatHistoryFromServer(): Int {
+        _isLoadingHistory.value = true
+        try {
+            val count = applyServerConversations(restoreMissingMessages = true)
+            Timber.tag("ChatListViewModel").d("Restored $count conversations from the server")
+            return count
+        } finally {
+            _isLoadingHistory.value = false
+        }
+    }
+
+    /**
+     * Brings every chat's preview up to the newest message the server holds, in
+     * either direction. The new-message check reports only unread messages
+     * received, so without this a message this account sent from another device,
+     * or one read there first, never reaches this device's chat list.
+     */
+    suspend fun syncConversationsFromServer() {
+        applyServerConversations(restoreMissingMessages = false)
+    }
+
+    private suspend fun applyServerConversations(restoreMissingMessages: Boolean): Int {
+        val newestMessages = HproseInstance.fetchChatConversations()
+        val restored = newestMessages.mapNotNull { newest ->
+            val partnerId = chatSessionRepository.applyServerConversation(newest, restoreMissingMessages)
+            chatSessionRepository.getSession(partnerId)
+        }
+        withContext(Dispatchers.Main) {
+            _chatSessions.update { sessions ->
+                val current = sessions.associateBy { it.receiptId }
+                val restoredIds = restored.mapTo(mutableSetOf()) { it.receiptId }
+                // Keep the row ids the list is keyed by, and any unread flag the
+                // new-message check has only in memory.
+                val merged = restored.map { session ->
+                    val existing = current[session.receiptId]
+                    session.copy(
+                        id = existing?.id ?: session.id,
+                        hasNews = session.hasNews || existing?.hasNews == true
+                    )
+                }
+                (merged + sessions.filterNot { it.receiptId in restoredIds })
+                    .sortedByDescending { it.timestamp }
+            }
+        }
+        return newestMessages.size
+    }
+
+    /**
+     * Delete a chat session, on the server first. Deleting the server copy also
+     * clears its unread state there, so the new-message check cannot bring the
+     * session back; a failed server delete leaves the local copy in place.
+     */
+    suspend fun deleteChatSession(receiptId: String) {
+        HproseInstance.deleteChatConversation(receiptId)
+        chatSessionRepository.deleteChatSession(appUser.mid, receiptId)
+        withContext(Dispatchers.Main) {
             _chatSessions.update { sessions ->
                 sessions.filterNot { it.receiptId == receiptId }
             }
-
-            // Delete from storage
-            chatSessionRepository.deleteChatSession(appUser.mid, receiptId)
         }
     }
 }

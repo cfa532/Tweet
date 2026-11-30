@@ -27,6 +27,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.material.ExperimentalMaterialApi
+import androidx.compose.material.pullrefresh.PullRefreshIndicator
+import androidx.compose.material.pullrefresh.pullRefresh
+import androidx.compose.material.pullrefresh.rememberPullRefreshState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -61,6 +65,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -94,6 +99,8 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.filter
 import timber.log.Timber
 import us.fireshare.tweet.HproseInstance.appUser
 import us.fireshare.tweet.R
@@ -119,7 +126,7 @@ import java.util.Locale
 import androidx.core.net.toUri
 
 @RequiresApi(Build.VERSION_CODES.R)
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterialApi::class)
 @Composable
 fun ChatScreen(
     viewModel: ChatViewModel
@@ -132,10 +139,14 @@ fun ChatScreen(
     val keyboardController = LocalSoftwareKeyboardController.current
     val context = LocalContext.current
     val isLoadingOlderMessages by viewModel.isLoadingOlderMessages.collectAsState()
-    val hasMoreMessages by viewModel.hasMoreMessages.collectAsState()
+    val serverHistory by viewModel.serverHistory.collectAsState()
+    // A pull shows the pull indicator instead of the in-list spinner.
+    var isPullLoading by remember { mutableStateOf(false) }
+    val showOlderSpinner = isLoadingOlderMessages && !isPullLoading
+    val showNoMoreMessages = serverHistory == ChatViewModel.ServerHistory.REACHED_START &&
+        chatMessages.isNotEmpty() && !isLoadingOlderMessages
     val leadingNonMessageItemCount =
-        (if (isLoadingOlderMessages) 1 else 0) +
-            (if (!hasMoreMessages && chatMessages.isNotEmpty() && !isLoadingOlderMessages) 1 else 0)
+        (if (showOlderSpinner) 1 else 0) + (if (showNoMoreMessages) 1 else 0)
     var didApplyInitialMessageAnchor by remember { mutableStateOf(false) }
 
     fun openChatVideoInSharedViewer(message: ChatMessage, tappedAttachmentMid: String) {
@@ -182,7 +193,7 @@ fun ChatScreen(
     LaunchedEffect(key1 = Unit) {
         // Always reload messages from database when screen appears to ensure they're displayed
         // This handles the case where ViewModel was recreated or messages were cleared
-        viewModel.reloadMessagesFromDatabase()
+        withContext(Dispatchers.IO) { viewModel.loadMessagesForScreen() }
         // Then get unread messages from network
         viewModel.fetchNewMessage()
     }
@@ -201,15 +212,31 @@ fun ChatScreen(
     }
     val shouldScrollToBottom by viewModel.shouldScrollToBottom.collectAsState()
     
-    // Pull-to-refresh state
-    
-    // Load older messages when scrolling to top
-    LaunchedEffect(remember { derivedStateOf { listState.firstVisibleItemIndex } }) {
-        if (listState.firstVisibleItemIndex <= 2 && hasMoreMessages && !isLoadingOlderMessages) {
-            coroutineScope.launch {
-                viewModel.loadOlderMessages()
+    // Pulling down at the top loads older messages; after a failed server
+    // request it is also the retry.
+    val pullRefreshState = rememberPullRefreshState(
+        refreshing = isPullLoading,
+        onRefresh = {
+            if (!isLoadingOlderMessages) {
+                coroutineScope.launch {
+                    isPullLoading = true
+                    try {
+                        withContext(Dispatchers.IO) { viewModel.loadOlderMessages(isPull = true) }
+                    } finally {
+                        isPullLoading = false
+                    }
+                }
             }
         }
+    )
+
+    // Load older messages each time the list reaches its top. The previous
+    // effect was keyed on a remembered state object, so it ran only once.
+    LaunchedEffect(listState) {
+        snapshotFlow { listState.layoutInfo.totalItemsCount > 0 && listState.firstVisibleItemIndex <= 2 }
+            .distinctUntilChanged()
+            .filter { it }
+            .collect { withContext(Dispatchers.IO) { viewModel.loadOlderMessages() } }
     }
     
     // Observe toast messages
@@ -352,7 +379,7 @@ fun ChatScreen(
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                    // Removed .pullRefresh(pullRefreshState)
+                        .pullRefresh(pullRefreshState)
                 ) {
                     LazyColumn(
                         modifier = Modifier
@@ -362,7 +389,7 @@ fun ChatScreen(
                         verticalArrangement = Arrangement.Top
                     ) {
                         // Show loading indicator at the top when loading older messages
-                        if (isLoadingOlderMessages) {
+                        if (showOlderSpinner) {
                             item {
                                 Box(
                                     modifier = Modifier
@@ -391,7 +418,7 @@ fun ChatScreen(
                         }
 
                         // Show "No more messages" indicator at the top if no more messages
-                        if (!hasMoreMessages && chatMessages.isNotEmpty() && !isLoadingOlderMessages) {
+                        if (showNoMoreMessages) {
                             item {
                                 Box(
                                     modifier = Modifier
@@ -474,7 +501,11 @@ fun ChatScreen(
                         }
                     }
 
-                    // Removed PullRefreshIndicator
+                    PullRefreshIndicator(
+                        refreshing = isPullLoading,
+                        state = pullRefreshState,
+                        modifier = Modifier.align(Alignment.TopCenter)
+                    )
                 }
                 ChatInput(
                     viewModel = viewModel,

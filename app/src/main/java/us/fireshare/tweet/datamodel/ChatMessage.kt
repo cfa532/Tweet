@@ -404,6 +404,15 @@ interface ChatMessageDao {
     @Query("SELECT * FROM chat_messages WHERE messageId = :messageId LIMIT 1")
     suspend fun getMessageByMessageId(messageId: String): ChatMessageEntity?
 
+    // A message this device sent keeps its local id, while the server copy carries
+    // a stamp-derived one; both share the author and the millisecond timestamp.
+    @Query("""
+        SELECT * FROM chat_messages
+        WHERE sessionId = :sessionId AND authorId = :authorId AND timestamp = :timestamp
+        LIMIT 1
+    """)
+    suspend fun findMessageInSession(sessionId: String, authorId: String, timestamp: Long): ChatMessageEntity?
+
     // Legacy methods for backward compatibility (deprecated)
     @Query("""
         SELECT * FROM chat_messages 

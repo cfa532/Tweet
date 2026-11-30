@@ -504,4 +504,13 @@
     <string name="settings_delete_account">Delete account</string>
     <string name="settings_show_cache_info">Show cache information</string>
     <string name="settings_hide_cache_info">Hide cache information</string>
+    <string name="start_chat">Start Chat</string>
+    <string name="load_chat_history">Load Chat History</string>
+    <plurals name="chat_history_loaded">
+        <item quantity="one">Loaded %d chat from the server</item>
+        <item quantity="other">Loaded %d chats from the server</item>
+    </plurals>
+    <string name="chat_history_load_failed">Couldn\'t load chat history. Please try again.</string>
+    <string name="chat_delete_failed">Couldn\'t delete the chat. Please try again.</string>
+    <string name="older_messages_load_failed">Couldn\'t load older messages. Pull down to try again.</string>
 </resources>

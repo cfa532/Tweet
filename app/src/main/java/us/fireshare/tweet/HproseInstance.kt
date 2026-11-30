@@ -1445,6 +1445,72 @@ object HproseInstance {
         }
     }
 
+    /**
+     * Newest stored message of every conversation the account has on its root
+     * node, sent or received, newest conversation first. Marks nothing read.
+     */
+    suspend fun fetchChatConversations(): List<ChatMessage> =
+        decodeChatMessages(invokeOwnMessageStore("message_conversations", emptyMap()))
+
+    /**
+     * One page of a conversation from the account's root node, both directions,
+     * newest first. Page 0 holds the newest [pageSize] messages; with [before]
+     * (milliseconds), the newest ones stored before that time. Read-only.
+     */
+    suspend fun fetchChatHistory(
+        otherId: MimeiId,
+        page: Int,
+        pageSize: Int,
+        before: Long? = null
+    ): List<ChatMessage> {
+        val params = mutableMapOf<String, Any?>("otherid" to otherId, "pn" to page, "ps" to pageSize)
+        if (before != null) params["before"] = before
+        return decodeChatMessages(invokeOwnMessageStore("message_history", params))
+    }
+
+    /** Deletes this account's copy of one conversation on its root node. The correspondent keeps theirs. */
+    suspend fun deleteChatConversation(otherId: MimeiId) {
+        invokeOwnMessageStore("message_delete", mapOf("otherid" to otherId))
+    }
+
+    /**
+     * The message store lives on the account's root node, so these entries go to
+     * the writable route with the owner session, as message_fetch does. Throws on
+     * a failed request or a server error, so callers can tell the user.
+     */
+    private suspend fun invokeOwnMessageStore(entry: String, extra: Map<String, Any?>): Any? {
+        if (!isOnline.value) throw java.io.IOException(applicationContext.getString(R.string.error_network))
+        val params = mapOf(
+            "aid" to appId,
+            "ver" to "last",
+            "version" to "v2",
+            "entry" to entry,
+            "userid" to appUser.mid
+        ) + extra
+        val reply = runWrite<Any>(appUser, entry, entry, params, timeoutMillis = 15_000)
+        val replyMap = reply as? Map<*, *>
+            ?: throw IllegalStateException("$entry: unexpected reply ${reply?.javaClass?.simpleName}")
+        if (replyMap["success"] != true) {
+            val error = replyMap["error"] as? String ?: replyMap["message"] as? String
+            throw IllegalStateException(error ?: "$entry failed")
+        }
+        return replyMap["data"]
+    }
+
+    private fun decodeChatMessages(data: Any?): List<ChatMessage> {
+        val gson = GsonBuilder()
+            .registerTypeAdapter(ChatMessage::class.java, ChatMessageDeserializer())
+            .create()
+        return (data as? List<*>).orEmpty().filterIsInstance<Map<*, *>>().mapNotNull { messageData ->
+            try {
+                gson.fromJson(gson.toJson(messageData), ChatMessage::class.java)
+            } catch (e: Exception) {
+                Timber.tag("decodeChatMessages").e(e, "Error decoding message")
+                null
+            }
+        }
+    }
+
     suspend fun checkUpgrade(): Map<String, String>? {
         if (!isOnline.value) {
             Timber.tag("checkUpgrade").d("Offline: skipping")
@@ -2344,7 +2410,8 @@ object HproseInstance {
             -> params["appuserid"] as? String
             "delete_tweet", "admin_mutate_tweet", "toggle_following", "toggle_bookmark", "block_user",
             "remove_blacklisted_relationship", "set_user_avatar", "delete_account",
-            "message_outgoing", "message_fetch", "share_file"
+            "message_outgoing", "message_fetch", "message_conversations", "message_history",
+            "message_delete", "share_file"
             -> params["userid"] as? String
             "add_tweet" -> jsonField(params["tweet"], "authorId")
             "add_comment" -> jsonField(params["comment"], "authorId")

@@ -478,4 +478,12 @@
     <string name="settings_delete_account">アカウントを削除</string>
     <string name="settings_show_cache_info">キャッシュ情報を表示</string>
     <string name="settings_hide_cache_info">キャッシュ情報を非表示</string>
+    <string name="start_chat">チャットを開始</string>
+    <string name="load_chat_history">チャット履歴を読み込む</string>
+    <plurals name="chat_history_loaded">
+        <item quantity="other">サーバーから %d 件のチャットを読み込みました</item>
+    </plurals>
+    <string name="chat_history_load_failed">チャット履歴を読み込めませんでした。もう一度お試しください。</string>
+    <string name="chat_delete_failed">チャットを削除できませんでした。もう一度お試しください。</string>
+    <string name="older_messages_load_failed">以前のメッセージを読み込めませんでした。下に引いて再試行してください。</string>
 </resources>

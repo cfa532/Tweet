@@ -472,4 +472,12 @@
     <string name="settings_delete_account">刪除帳號</string>
     <string name="settings_show_cache_info">展開快取資訊</string>
     <string name="settings_hide_cache_info">收合快取資訊</string>
+    <string name="start_chat">開始聊天</string>
+    <string name="load_chat_history">載入聊天記錄</string>
+    <plurals name="chat_history_loaded">
+        <item quantity="other">已從伺服器載入 %d 個聊天</item>
+    </plurals>
+    <string name="chat_history_load_failed">無法載入聊天記錄，請重試。</string>
+    <string name="chat_delete_failed">無法刪除聊天，請重試。</string>
+    <string name="older_messages_load_failed">無法載入較早的訊息，請下拉重試。</string>
 </resources>

@@ -1,6 +1,9 @@
 package us.fireshare.tweet.chat
 
+import android.content.Context
 import android.os.SystemClock
+import android.widget.Toast
+import androidx.annotation.StringRes
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -10,6 +13,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -18,11 +22,16 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.CloudDownload
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Email
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CenterAlignedTopAppBar
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -40,17 +49,21 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.navigation.NavController
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import timber.log.Timber
 import us.fireshare.tweet.HproseInstance.appUser
@@ -60,8 +73,10 @@ import us.fireshare.tweet.navigation.BottomNavigationBar
 import us.fireshare.tweet.navigation.LocalNavController
 import us.fireshare.tweet.navigation.NavTweet
 import us.fireshare.tweet.profile.UserAvatar
+import us.fireshare.tweet.profile.UserRowIdentityText
 import us.fireshare.tweet.service.BadgeStateManager
 import us.fireshare.tweet.service.SystemNotificationManager
+import us.fireshare.tweet.utils.ErrorMessageUtils
 import us.fireshare.tweet.viewmodel.ChatListViewModel
 import us.fireshare.tweet.viewmodel.ChatViewModel
 import us.fireshare.tweet.viewmodel.UserViewModel
@@ -84,6 +99,9 @@ fun ChatListScreen(
     
     // State for showing the followings dialog
     var showFollowingsDialog by remember { mutableStateOf(false) }
+    var showChatMenu by remember { mutableStateOf(false) }
+    val isLoadingHistory by viewModel.isLoadingHistory.collectAsState()
+    val coroutineScope = rememberCoroutineScope()
     
     // The shared app-user ViewModel already holds the followings (loaded once at start);
     // a screen-scoped one would re-fetch them on every open.
@@ -101,9 +119,21 @@ fun ChatListScreen(
             BadgeStateManager.updateBadgeCount(count)
         }
         
-        // Initial message preview
+        // Every time the list appears: check for unread messages to mark, then bring
+        // each chat's preview up to the server's newest message (sent or received,
+        // from any device). The unread check comes first because it marks only
+        // messages this device has not stored, and the sync stores each newest one.
         withContext(Dispatchers.IO) {
             viewModel.previewMessages()
+            if (!appUser.isGuest()) {
+                try {
+                    viewModel.syncConversationsFromServer()
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Timber.tag("ChatListScreen").e(e, "Error syncing chats from the server")
+                }
+            }
         }
         
         // Add a small delay before starting periodic fetching to avoid immediate recompositions
@@ -162,19 +192,65 @@ fun ChatListScreen(
                     }
                 },
                 actions = {
-                    IconButton(
-                        onClick = {
-                            // manually prevent fast continuous click of a button
-                            val currentTime = SystemClock.elapsedRealtime()
-                            if (currentTime - lastClickTime > debounceTime) {
-                                showFollowingsDialog = true
+                    Box {
+                        IconButton(
+                            onClick = {
+                                // manually prevent fast continuous click of a button
+                                val currentTime = SystemClock.elapsedRealtime()
+                                if (currentTime - lastClickTime > debounceTime) {
+                                    showChatMenu = true
+                                }
+                            }
+                        ) {
+                            if (isLoadingHistory) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(20.dp),
+                                    strokeWidth = 2.dp
+                                )
+                            } else {
+                                Icon(
+                                    imageVector = Icons.Default.MoreVert,
+                                    contentDescription = stringResource(R.string.more_options),
+                                )
                             }
                         }
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Add,
-                            contentDescription = stringResource(R.string.add_chat),
-                        )
+                        DropdownMenu(
+                            expanded = showChatMenu,
+                            onDismissRequest = { showChatMenu = false }
+                        ) {
+                            DropdownMenuItem(
+                                text = { Text(stringResource(R.string.start_chat)) },
+                                leadingIcon = { Icon(Icons.Default.Add, contentDescription = null) },
+                                onClick = {
+                                    showChatMenu = false
+                                    showFollowingsDialog = true
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = { Text(stringResource(R.string.load_chat_history)) },
+                                leadingIcon = { Icon(Icons.Default.CloudDownload, contentDescription = null) },
+                                enabled = !isLoadingHistory && !appUser.isGuest(),
+                                onClick = {
+                                    showChatMenu = false
+                                    coroutineScope.launch {
+                                        val message = try {
+                                            val count = withContext(Dispatchers.IO) {
+                                                viewModel.loadChatHistoryFromServer()
+                                            }
+                                            context.resources.getQuantityString(
+                                                R.plurals.chat_history_loaded, count, count
+                                            )
+                                        } catch (e: CancellationException) {
+                                            throw e
+                                        } catch (e: Exception) {
+                                            Timber.tag("ChatListScreen").e(e, "Failed to load chat history")
+                                            chatErrorMessage(context, e, R.string.chat_history_load_failed)
+                                        }
+                                        Toast.makeText(context, message, Toast.LENGTH_LONG).show()
+                                    }
+                                }
+                            )
+                        }
                     }
                 },
             )
@@ -261,16 +337,25 @@ fun FollowingsSelectionDialog(
             Text(text = stringResource(R.string.select_user_to_chat))
         },
         text = {
-            LazyColumn(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(400.dp)
-            ) {
-                items(followings) { userId ->
-                    ChatUserItem(
-                        userId = userId,
-                        onUserSelected = onUserSelected
-                    )
+            if (followings.isEmpty()) {
+                Text(
+                    text = stringResource(R.string.no_following),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            } else {
+                // Sized to its rows, up to the height the fixed 400dp list used to take.
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 400.dp)
+                ) {
+                    items(followings, key = { it }) { userId ->
+                        ChatUserItem(
+                            userId = userId,
+                            onUserSelected = onUserSelected
+                        )
+                    }
                 }
             }
         },
@@ -282,6 +367,11 @@ fun FollowingsSelectionDialog(
     )
 }
 
+/**
+ * One user in the start-chat picker, laid out like the rows of the app's
+ * following and follower lists: avatar, name with handle, and the start of the
+ * profile text, below a thin divider.
+ */
 @Composable
 fun ChatUserItem(
     userId: String,
@@ -305,30 +395,41 @@ fun ChatUserItem(
     if (user.isGuest() || user.username.isNullOrBlank()) {
         return
     }
-    
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable { onUserSelected(userId) }
-            .padding(vertical = 8.dp, horizontal = 16.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        UserAvatar(user = user, size = 40)
-        Column(
+
+    Column {
+        HorizontalDivider(
+            thickness = 1.dp,
+            color = MaterialTheme.colorScheme.outlineVariant
+        )
+        Row(
             modifier = Modifier
-                .padding(start = 12.dp)
-                .weight(1f)
+                .fillMaxWidth()
+                .clickable { onUserSelected(userId) }
+                .padding(vertical = 8.dp, horizontal = 4.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            Text(
-                text = user.name ?: stringResource(R.string.no_one),
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.primary
-            )
-            Text(
-                text = "@${user.username}",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.secondary
-            )
+            UserAvatar(user = user, size = 36)
+            Column(
+                modifier = Modifier
+                    .padding(start = 12.dp)
+                    .weight(1f)
+            ) {
+                UserRowIdentityText(
+                    displayName = user.name ?: stringResource(R.string.no_one),
+                    username = user.username,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                user.profile?.trim()?.takeIf { it.isNotEmpty() }?.let { profile ->
+                    Text(
+                        text = profile,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.secondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(top = 2.dp)
+                    )
+                }
+            }
         }
     }
 }
@@ -345,6 +446,8 @@ fun ChatSession(
     val chatMessage = chatSession.lastMessage
     val user by viewModel.receipt.collectAsState()
     var showDeleteButton by remember { mutableStateOf(false) }
+    val coroutineScope = rememberCoroutineScope()
+    val context = androidx.compose.ui.platform.LocalContext.current
 
     // Auto-hide delete button after 3 seconds
     LaunchedEffect(showDeleteButton) {
@@ -441,8 +544,20 @@ fun ChatSession(
             Box(
                 modifier = Modifier
                     .clickable {
-                        chatListViewModel.deleteChatSession(chatSession.receiptId)
                         showDeleteButton = false
+                        // Deletes the server copy first; the local copy goes only once that succeeds.
+                        coroutineScope.launch {
+                            try {
+                                withContext(Dispatchers.IO) {
+                                    chatListViewModel.deleteChatSession(chatSession.receiptId)
+                                }
+                            } catch (e: CancellationException) {
+                                throw e
+                            } catch (e: Exception) {
+                                Timber.tag("ChatListScreen").e(e, "Failed to delete chat")
+                                Toast.makeText(context, chatErrorMessage(context, e, R.string.chat_delete_failed), Toast.LENGTH_LONG).show()
+                            }
+                        }
                     }
                     .padding(8.dp)
             ) {
@@ -456,3 +571,16 @@ fun ChatSession(
         }
     }
 }
+
+/**
+ * A failed chat request as the user should read it: network trouble keeps its own
+ * localized message; anything else, a server refusal included, reads as the
+ * action's message. A server refusal carries the server's own text, which is not
+ * localized, so it belongs in the log rather than in front of the user.
+ */
+fun chatErrorMessage(context: Context, error: Throwable, @StringRes actionMessage: Int): String =
+    if (ErrorMessageUtils.isNetworkError(error)) {
+        ErrorMessageUtils.getNetworkErrorMessage(context, error)
+    } else {
+        context.getString(actionMessage)
+    }

@@ -3,6 +3,7 @@ package us.fireshare.tweet.chat
 import android.content.Context
 import dagger.hilt.android.qualifiers.ApplicationContext
 import timber.log.Timber
+import us.fireshare.tweet.HproseInstance
 import us.fireshare.tweet.HproseInstance.appUser
 import us.fireshare.tweet.R
 import us.fireshare.tweet.datamodel.ChatMessage
@@ -24,6 +25,10 @@ class ChatSessionRepository @Inject constructor(
     private val chatMessageDao: ChatMessageDao,
     @param:ApplicationContext private val context: Context
 ) {
+    companion object {
+        /** Messages per page when restoring a conversation from the server. */
+        const val HISTORY_PAGE_SIZE = 20
+    }
 
     suspend fun getAllSessions(): List<ChatSession> {
         val sessionEntities = chatSessionDao.getAllSessions(appUser.mid)
@@ -191,6 +196,63 @@ class ChatSessionRepository @Inject constructor(
             val existingMessage = chatMessageDao.getMessageByMessageId(message.id)
             existingMessage == null
         }
+    }
+
+    /** Whether this device holds any message of the conversation with [partnerId]. */
+    suspend fun hasCachedMessages(partnerId: MimeiId): Boolean =
+        chatMessageDao.getLatestMessageBySession(partnerId) != null
+
+    /**
+     * Downloads a conversation's two newest pages from the account's root node into
+     * the local cache, for a conversation this device holds no messages of, and
+     * returns them oldest first. Used by the chat list's history restore and by a
+     * chat screen opened with an empty cache. Fewer than two full pages means the
+     * start of the conversation was reached.
+     */
+    suspend fun restoreRecentMessages(partnerId: MimeiId): List<ChatMessage> {
+        val restored = mutableListOf<ChatMessage>()
+        for (page in 0 until 2) {
+            val batch = HproseInstance.fetchChatHistory(partnerId, page, HISTORY_PAGE_SIZE)
+            restored += batch
+            if (batch.size < HISTORY_PAGE_SIZE) break
+        }
+        // Messages are filed under the partner's id, which is this device's session id.
+        val stored = restored.map { it.copy(sessionId = partnerId) }
+        if (stored.isNotEmpty()) chatMessageDao.insertMessages(stored.map { it.toEntity() })
+        Timber.tag("ChatSessionRepository").d("restoreRecentMessages: ${stored.size} messages for $partnerId")
+        return stored.sortedBy { it.timestamp }
+    }
+
+    /**
+     * Brings the stored session of one conversation up to its newest message on the
+     * server, sent or received, from any device. With [restoreMissingMessages], a
+     * conversation with no local messages gets its two newest pages first. The
+     * newest message is stored unless this device holds it already (matched by
+     * author and millisecond timestamp, since a message sent here keeps its local
+     * id). The session points at the conversation's newest stored message and keeps
+     * its unread flag; unread state is left to the new-message check.
+     * @return the partner's id
+     */
+    suspend fun applyServerConversation(newest: ChatMessage, restoreMissingMessages: Boolean): MimeiId {
+        val userId = appUser.mid
+        val partnerId = if (newest.authorId == userId) newest.receiptId else newest.authorId
+        if (restoreMissingMessages && !hasCachedMessages(partnerId)) {
+            restoreRecentMessages(partnerId)
+        }
+        if (chatMessageDao.findMessageInSession(partnerId, newest.authorId, newest.timestamp) == null) {
+            chatMessageDao.insertMessage(newest.copy(sessionId = partnerId).toEntity())
+        }
+        val hasNews = chatSessionDao.getSessionById(partnerId)?.hasNews ?: false
+        updateChatSession(userId, partnerId, hasNews)
+        return partnerId
+    }
+
+    /** One chat session as the chat list shows it, or null if it has no stored message. */
+    suspend fun getSession(partnerId: MimeiId): ChatSession? {
+        val sessionEntity = chatSessionDao.getSessionById(partnerId) ?: return null
+        val messageEntity = chatMessageDao.getMessageById(sessionEntity.lastMessageId) ?: return null
+        val message = messageEntity.copy(sessionId = sessionEntity.id).toChatMessage()
+        return sessionEntity.toChatSession(message.withAttachmentPreview(context))
     }
 
     /**

@@ -4,6 +4,7 @@ import timber.log.Timber
 import us.fireshare.tweet.datamodel.ChatMessage
 import us.fireshare.tweet.datamodel.ChatMessageDao
 import us.fireshare.tweet.datamodel.ChatMessageEntity
+import us.fireshare.tweet.datamodel.toChatMessage
 import us.fireshare.tweet.datamodel.toEntity
 
 class ChatRepository(private val chatMessageDao: ChatMessageDao) {
@@ -17,6 +18,9 @@ class ChatRepository(private val chatMessageDao: ChatMessageDao) {
     suspend fun loadOlderMessagesBySession(sessionId: String, beforeTimestamp: Long, limit: Int): List<ChatMessageEntity> {
         return chatMessageDao.loadOlderMessagesBySession(sessionId, beforeTimestamp, limit)
     }
+
+    suspend fun loadAllMessagesBySession(sessionId: String): List<ChatMessage> =
+        chatMessageDao.loadAllMessagesBySession(sessionId).map { it.toChatMessage() }
 
     suspend fun insertMessage(message: ChatMessage) {
         val entity = message.toEntity()
