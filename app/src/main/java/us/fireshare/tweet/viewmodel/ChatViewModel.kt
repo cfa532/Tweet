@@ -2,6 +2,7 @@ package us.fireshare.tweet.viewmodel
 
 import android.content.Context
 import android.net.Uri
+import androidx.core.net.toUri
 import androidx.compose.runtime.mutableStateOf
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -36,6 +37,7 @@ import us.fireshare.tweet.datamodel.TweetEvent
 import us.fireshare.tweet.datamodel.TweetNotificationCenter
 import us.fireshare.tweet.datamodel.User
 import us.fireshare.tweet.datamodel.toChatMessage
+import us.fireshare.tweet.service.PendingChatUploads
 import us.fireshare.tweet.service.SendChatMessageWorker
 
 @HiltViewModel( assistedFactory = ChatViewModel.ChatViewModelFactory::class)
@@ -187,7 +189,12 @@ class ChatViewModel @AssistedInject constructor(
 
                     is TweetEvent.ChatMessageSendFailed -> {
                         if (event.messageId == null || _chatMessages.value.any { it.id == event.messageId }) {
-                            _chatMessages.update { messages -> messages.filterNot { it.id == event.messageId } }
+                            // Keep the attachment, marked failed, so it can be sent again.
+                            _chatMessages.update { messages ->
+                                messages.map {
+                                    if (it.id == event.messageId) it.copy(success = false, errorMsg = event.error) else it
+                                }
+                            }
                             _toastMessage.value = "Failed to send message: ${event.error}"
                         }
                     }
@@ -301,6 +308,7 @@ class ChatViewModel @AssistedInject constructor(
         _shouldScrollToBottom.value = true
         
         Timber.tag("ChatViewModel").d("Created optimistic message with local Uri: ${optimisticMessage.id}")
+        PendingChatUploads.add(optimisticMessage)
 
         // Create work request for background processing
         val workRequest = OneTimeWorkRequestBuilder<SendChatMessageWorker>()
@@ -491,9 +499,10 @@ class ChatViewModel @AssistedInject constructor(
         Timber.tag("ChatViewModel").d("reloadMessagesFromDatabase: Loading from sessionId=$sessionId, appUser=${appUser.mid}, receipt=$receiptId")
         val messages = loadLatestMessages(receiptId).sortedBy { it.timestamp }
         val loadedIds = messages.mapTo(mutableSetOf()) { it.id }
-        _chatMessages.update { current ->
-            (messages + current.filter { it.localAttachmentUri != null && it.id !in loadedIds }).sortedBy { it.timestamp }
-        }
+        // Attachments still uploading are not stored yet; they come from the
+        // app-wide pending list, which outlives this view model.
+        val pending = PendingChatUploads.forConversation(receiptId).filter { it.id !in loadedIds }
+        _chatMessages.value = (messages + pending).sortedBy { it.timestamp }
         Timber.tag("ChatViewModel").d("reloadMessagesFromDatabase: Loaded ${messages.size} messages from database")
     }
 
@@ -556,6 +565,16 @@ class ChatViewModel @AssistedInject constructor(
      */
     suspend fun resendMessage(message: ChatMessage) {
         Timber.tag("ChatViewModel").d("Attempting to resend message: ${message.id}")
+        // A failed attachment send is pending, not stored: it is stored below or
+        // goes back through the upload worker as a new pending message.
+        PendingChatUploads.remove(message.id)
+        val localAttachmentUri = message.localAttachmentUri
+        if (localAttachmentUri != null) {
+            // The upload itself failed: upload again.
+            _chatMessages.update { messages -> messages.filterNot { it.id == message.id } }
+            sendMessageWithAttachment(message.content.orEmpty(), localAttachmentUri.toUri(), appContext)
+            return
+        }
         
         // Reset the message to sending state with updated timestamp
         val currentTime = System.currentTimeMillis()

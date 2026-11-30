@@ -763,7 +763,8 @@ fun ChatItem(
                         modifier = Modifier.width(attachmentWidth),
                         localAttachmentUri = pendingAttachment
                     )
-                    Row(
+                    // A failed upload shows the error mark beside it instead.
+                    if (message.success) Row(
                         modifier = Modifier.width(attachmentWidth).padding(4.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
