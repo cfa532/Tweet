@@ -59,7 +59,9 @@ import java.util.concurrent.TimeUnit
 // Fixed deep-link domain: iOS/Android open the app for these links; the
 // Cloudflare Worker sends browsers to the web app. See DEEPLINKING.md.
 // Internal so chat attachment links fall back to the same domain.
-internal const val SHARE_DEEPLINK_DOMAIN = "http://dtweet.com"
+// HTTPS: WeChat warns about http:// links before opening them, but opens
+// https://dtweet.com without a warning.
+internal const val SHARE_DEEPLINK_DOMAIN = "https://dtweet.com"
 
 private val IPV4_HOST = Regex("""^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$""")
 
@@ -122,7 +124,7 @@ private suspend fun resolveProviderIpBaseUrlForShare(authorId: String, cachedBas
 
 /** Which URL a share action embeds — see DEEPLINKING.md for the policy. */
 enum class ShareLinkStyle {
-    /** `http://dtweet.com/#tweet/{mid}/{authorId}` — all tweet action-bar share buttons */
+    /** `https://dtweet.com/#tweet/{mid}/{authorId}` — all tweet action-bar share buttons */
     DEEPLINK,
     /** Domain delivered by `check_upgrade` using TweetWeb's external fragment-form URL — feed dropdown menu */
     WEB_DOMAIN,
