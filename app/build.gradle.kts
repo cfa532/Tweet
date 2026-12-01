@@ -50,6 +50,8 @@ android {
         buildConfigField("String", "BASE_URL", "\"\"")
         manifestPlaceholders["appLinkAutoVerify"] = "true"
         manifestPlaceholders["publicDeepLinkHost"] = "dtweet.com"
+        // Backend share domain (check_upgrade), served by the dtweet Worker.
+        manifestPlaceholders["shareDeepLinkHost"] = "share.inoku.uk"
     }
     
     signingConfigs {
@@ -101,6 +103,7 @@ android {
             buildConfigField("String", "ENTRY_URLS", "\"VQ3xCeguhlAF1jY7zfn-HM_Vrad\"")
             manifestPlaceholders["appLinkAutoVerify"] = "false"
             manifestPlaceholders["publicDeepLinkHost"] = "debug.dtweet.invalid"
+            manifestPlaceholders["shareDeepLinkHost"] = "debug.share.invalid"
         }
         release {
             signingConfig = signingConfigs.getByName("release")
@@ -123,6 +126,7 @@ android {
             buildConfigField("String", "ENTRY_URLS", "\"dSXMdZNrpMw0xJQEbxPZn5nnLBK\"")
             manifestPlaceholders["appLinkAutoVerify"] = "true"
             manifestPlaceholders["publicDeepLinkHost"] = "dtweet.com"
+            manifestPlaceholders["shareDeepLinkHost"] = "share.inoku.uk"
         }
     }
     

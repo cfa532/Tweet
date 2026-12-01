@@ -11,7 +11,7 @@ Cloudflare Worker lives there under `cloudflare/dtweet-worker/`.
 |---|---|
 | `dtweet.com` | Deep-link domain and browser fallback host (Cloudflare Worker). Serves `/.well-known/assetlinks.json` and `/.well-known/apple-app-site-association` over https; browser navigation is redirected to TweetWeb. |
 | `dl.dtweet.com` | Public gateway alias served by the same Worker. Kept for compatibility; new shared links should use `dtweet.com`. |
-| check_upgrade domain | Whatever domain the backend returns from `check_upgrade` (`HproseInstance.kt`). |
+| check_upgrade domain | Whatever domain the backend returns from `check_upgrade` (`HproseInstance.kt`), shared over `https://`. Currently `share.inoku.uk`, served by the dtweet Worker exactly like `dtweet.com`: app-link domain (manifest `shareDeepLinkHost`), browsers redirected to TweetWeb. |
 
 The web stack (Leither + TweetWeb) is **http-only**: TweetWeb hardcodes
 `http://` for its `/webapi/` RPC and talks directly to provider-node IPs.
@@ -29,7 +29,7 @@ https exists solely where Google/Apple require it (the well-known files).
 | Share action | URL format | Rationale |
 |---|---|---|
 | **Tweet action-bar share buttons** | `https://dtweet.com/#tweet/{mid}/{authorId}` (fragment-form share URL) | Opens the app when installed; web fallback via Worker, in feed, detail, comment, media, and fullscreen contexts |
-| **Dropdown menu → share, feed and detail view alike** | `http://{check_upgrade domain}/#tweet/{mid}/{authorId}` | Backend-controlled domain using TweetWeb's external share-link format, with `dtweet.com` as fallback |
+| **Dropdown menu → share, feed and detail view alike** | `https://{check_upgrade domain}/#tweet/{mid}/{authorId}` | Backend-controlled domain using TweetWeb's external share-link format, with `dtweet.com` as fallback |
 
 `ShareLinkStyle.PROVIDER_IP` —
 `http://{author public IPv4}/entry?aid={appIdHash}&ver=last#/tweet/{mid}/{authorId}`

@@ -944,8 +944,11 @@ private fun defaultExtension(type: MediaType): String = when (type) {
  * app itself downloads from.
  */
 private fun shareChatAttachmentLink(context: Context, attachment: MimeiFileType, systemDomain: String?) {
+    // The user's own domain keeps http:// when bare; the backend domain is an
+    // HTTPS app-link host (dtweet Worker), as on iOS.
     var domain = appUser.domainToShare?.trim()?.takeIf { it.isNotEmpty() }
         ?: systemDomain?.trim()?.takeIf { it.isNotEmpty() }
+            ?.let { if (it.startsWith("http://") || it.startsWith("https://")) it else "https://$it" }
         ?: SHARE_DEEPLINK_DOMAIN
     if (!domain.startsWith("http://") && !domain.startsWith("https://")) {
         domain = "http://$domain"

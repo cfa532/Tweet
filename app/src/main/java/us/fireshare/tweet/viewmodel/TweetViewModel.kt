@@ -728,9 +728,10 @@ class TweetViewModel @AssistedInject constructor(
                         ?.get("domain")
                         ?.takeIf { it.isNotBlank() }
                         ?: SHARE_DEEPLINK_DOMAIN
-                    // Ensure domain has http:// protocol prefix
+                    // The backend domain is an HTTPS app-link host (dtweet Worker)
+                    // that sends browsers on to the HTTP web app.
                     if (!domain.startsWith("http://") && !domain.startsWith("https://")) {
-                        domain = "http://$domain"
+                        domain = "https://$domain"
                     }
                     "$domain/#tweet/${currentTweet.mid}/${currentTweet.authorId}$commentParams"
                 }
