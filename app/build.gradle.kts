@@ -34,7 +34,7 @@ android {
         applicationId = "us.fireshare.tweet"
         minSdk = 29
         targetSdk = 37
-        versionCode = 168
+        versionCode = 169
         versionName = "77"  // Display metadata; direct-update ordering uses versionCode only.
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
@@ -148,7 +148,7 @@ android {
         create("play") {
             dimension = "version"
             versionNameSuffix = "-play"
-            versionCode = 168  // Keep Play and direct releases aligned.
+            versionCode = 169  // Keep Play and direct releases aligned.
             ndk {
                 // FFmpeg AAR is arm64-only; adding x86_64 here would advertise unsupported ChromeOS installs.
                 //noinspection ChromeOsAbiSupport
