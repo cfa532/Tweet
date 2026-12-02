@@ -195,19 +195,23 @@ fun AttachmentPreviewRow(
                         .zIndex(if (isDragged) 1f else 0f)
                         .graphicsLayer { translationX = if (isDragged) dragOffset else 0f }
                         .then(if (!canMove) Modifier else Modifier.pointerInput(attachment) {
+                            // The order as this drag has moved it. Several touch events can
+                            // arrive before the row recomposes with a move, so each swap must
+                            // be decided against the previous swap, not the last composition.
+                            var order = emptyList<EditorAttachment>()
                             detectDragGesturesAfterLongPress(
-                                onDragStart = { dragged = attachment; dragOffset = 0f },
+                                onDragStart = { order = latestAttachments; dragged = attachment; dragOffset = 0f },
                                 onDragEnd = { dragged = null; dragOffset = 0f },
                                 onDragCancel = { dragged = null; dragOffset = 0f },
                                 onDrag = { change, amount ->
                                     change.consume()
                                     dragOffset += amount.x
-                                    val items = latestAttachments
-                                    val from = items.indexOf(attachment)
+                                    val from = order.indexOf(attachment)
                                     val to = if (dragOffset > 0) from + 1 else from - 1
-                                    val neighbour = items.getOrNull(to) ?: return@detectDragGesturesAfterLongPress
+                                    val neighbour = order.getOrNull(to) ?: return@detectDragGesturesAfterLongPress
                                     val step = (widths[neighbour] ?: 0) + spacingPx
                                     if (abs(dragOffset) > step / 2) {
+                                        order = order.toMutableList().apply { add(to, removeAt(from)) }
                                         latestOnMove?.invoke(from, to)
                                         // The tile now sits a step further along; keep it under the finger.
                                         dragOffset -= if (to > from) step else -step

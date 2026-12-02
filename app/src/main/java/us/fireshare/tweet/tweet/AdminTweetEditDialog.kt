@@ -47,8 +47,12 @@ internal fun AdminTweetEditDialog(tweet: Tweet, onDismiss: () -> Unit) {
     var showDiscard by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
 
-    val draft = arranged.filter { it is EditorAttachment.Stored || (it is EditorAttachment.Upload && it.uri in selected) } +
-        selected.map { EditorAttachment.Upload(it) }.filterNot { it in arranged }
+    // Read from the state lists at call time: a drag can move a tile more than once
+    // before the next composition, and each move must build on the one before.
+    fun currentDraft(): List<EditorAttachment> =
+        arranged.filter { it is EditorAttachment.Stored || (it is EditorAttachment.Upload && it.uri in selected) } +
+            selected.map { EditorAttachment.Upload(it) }.filterNot { it in arranged }
+    val draft = currentDraft()
     val retainedAttachments = draft.filterIsInstance<EditorAttachment.Stored>().map { it.media }
     val filesToUpload = draft.filterIsInstance<EditorAttachment.Upload>().map { it.uri }
     val attachmentsChanged = retainedAttachments != originalAttachments || filesToUpload.isNotEmpty()
@@ -146,7 +150,7 @@ internal fun AdminTweetEditDialog(tweet: Tweet, onDismiss: () -> Unit) {
             storedAttachmentBaseUrl = tweet.readNodeUrl ?: tweet.author?.baseUrl,
             onRemoveStoredAttachment = { arranged.remove(EditorAttachment.Stored(it)) },
             onMoveAttachment = { from, to ->
-                val moved = draft.toMutableList().apply { add(to, removeAt(from)) }
+                val moved = currentDraft().toMutableList().apply { add(to, removeAt(from)) }
                 arranged.clear()
                 arranged.addAll(moved)
             },
