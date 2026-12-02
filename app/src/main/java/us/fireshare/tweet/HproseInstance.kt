@@ -2411,7 +2411,7 @@ object HproseInstance {
             "delete_tweet", "admin_mutate_tweet", "toggle_following", "toggle_bookmark", "block_user",
             "remove_blacklisted_relationship", "set_user_avatar", "delete_account",
             "message_outgoing", "message_fetch", "message_conversations", "message_history",
-            "message_delete", "share_file"
+            "message_delete"
             -> params["userid"] as? String
             "add_tweet" -> jsonField(params["tweet"], "authorId")
             "add_comment" -> jsonField(params["comment"], "authorId")
