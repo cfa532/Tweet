@@ -39,6 +39,7 @@ import us.fireshare.tweet.ui.components.AttachmentPreviewRow
 import us.fireshare.tweet.ui.components.CameraHandler
 import us.fireshare.tweet.ui.components.ComposeTextField
 import us.fireshare.tweet.ui.components.ComposeTopAppBar
+import us.fireshare.tweet.ui.components.EditorAttachment
 import us.fireshare.tweet.ui.components.ExitConfirmationDialog
 import us.fireshare.tweet.utils.FileSizeUtils
 import us.fireshare.tweet.viewmodel.TweetFeedViewModel
@@ -201,8 +202,10 @@ fun ComposeCommentScreen(
 
                 // Attachment preview row
                 AttachmentPreviewRow(
-                    attachments = selectedAttachments,
-                    onRemoveAttachment = { selectedAttachments.remove(it) }
+                    attachments = selectedAttachments.map { EditorAttachment.Upload(it) },
+                    onRemoveAttachment = {
+                        if (it is EditorAttachment.Upload) selectedAttachments.remove(it.uri)
+                    }
                 )
 
                 // File size warnings

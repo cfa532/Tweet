@@ -106,19 +106,41 @@ internal fun RetainedFilePreview(
     onRemove: () -> Unit,
     enabled: Boolean
 ) {
+    val context = LocalContext.current
     val url = attachment.url ?: HproseInstance.getMediaUrl(attachment.mid, baseUrl)
+    val isVideo = attachment.type == MediaType.Video || attachment.type == MediaType.HLS_VIDEO
+    // The feed's poster for this video; when none is cached, extract one as the
+    // quoted-tweet card does, since an editor tile never plays the video.
+    LaunchedEffect(attachment.mid, url) {
+        if (isVideo) {
+            VideoManager.ensureVideoPoster(
+                context, attachment.mid, url, attachment.type, null,
+                allowRemoteExtraction = true
+            )
+        }
+    }
     AttachmentPreviewTile(attachment.type, enabled, onRemove) {
+        val poster = if (isVideo) VideoManager.posterBitmaps[attachment.mid] else null
         when {
+            // The feed's preview image, so the image cache already holds it.
             attachment.type == MediaType.Image && url != null ->
                 ImageViewer(
                     imageUrl = url,
                     imageMid = attachment.mid,
                     modifier = Modifier.fillMaxSize(),
                     enableLongPress = false,
-                    useFillMode = true
+                    useFillMode = true,
+                    previewMid = attachment.previewMid
                 )
             attachment.type == MediaType.Audio && url != null ->
                 AudioAttachmentPlaybackPreview(url.toUri(), Modifier.fillMaxSize())
+            poster != null ->
+                Image(
+                    bitmap = poster.asImageBitmap(),
+                    contentDescription = stringResource(R.string.attached_file),
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize()
+                )
             else -> AttachmentPreviewPlaceholder()
         }
     }

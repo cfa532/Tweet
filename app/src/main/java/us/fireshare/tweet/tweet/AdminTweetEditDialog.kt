@@ -22,6 +22,7 @@ import us.fireshare.tweet.HproseInstance
 import us.fireshare.tweet.R
 import us.fireshare.tweet.datamodel.MimeiFileType
 import us.fireshare.tweet.datamodel.Tweet
+import us.fireshare.tweet.ui.components.EditorAttachment
 import us.fireshare.tweet.ui.components.ExitConfirmationDialog
 
 @Composable
@@ -34,7 +35,11 @@ internal fun AdminTweetEditDialog(tweet: Tweet, onDismiss: () -> Unit) {
     val originalAttachments = remember(tweet.mid) { tweet.attachments.orEmpty().toList() }
     var content by rememberSaveable(tweet.mid) { mutableStateOf(originalContent) }
     var isPrivate by rememberSaveable(tweet.mid) { mutableStateOf(originalPrivacy) }
-    val retained = remember(tweet.mid) { mutableStateListOf(*originalAttachments.toTypedArray()) }
+    // The user's arrangement of the attachments. Newly picked files join at the end
+    // and leave when removed, so the draft below is derived from both lists.
+    val arranged = remember(tweet.mid) {
+        mutableStateListOf<EditorAttachment>(*originalAttachments.map { EditorAttachment.Stored(it) }.toTypedArray())
+    }
     val selected = remember(tweet.mid) { mutableStateListOf<Uri>() }
     val uploaded = remember(tweet.mid) { mutableMapOf<Uri, MimeiFileType>() }
     var saving by remember { mutableStateOf(false) }
@@ -42,8 +47,10 @@ internal fun AdminTweetEditDialog(tweet: Tweet, onDismiss: () -> Unit) {
     var showDiscard by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
 
-    val retainedAttachments = retained.toList()
-    val filesToUpload = selected.toList()
+    val draft = arranged.filter { it is EditorAttachment.Stored || (it is EditorAttachment.Upload && it.uri in selected) } +
+        selected.map { EditorAttachment.Upload(it) }.filterNot { it in arranged }
+    val retainedAttachments = draft.filterIsInstance<EditorAttachment.Stored>().map { it.media }
+    val filesToUpload = draft.filterIsInstance<EditorAttachment.Upload>().map { it.uri }
     val attachmentsChanged = retainedAttachments != originalAttachments || filesToUpload.isNotEmpty()
     val privacyChange = isPrivate.takeIf { it != originalPrivacy }
     val hasChanges = content != originalContent || attachmentsChanged || privacyChange != null
@@ -65,6 +72,7 @@ internal fun AdminTweetEditDialog(tweet: Tweet, onDismiss: () -> Unit) {
         saving = true
         error = null
         val editedContent = content
+        val draftAtSave = draft
         scope.launch {
             try {
                 check(HproseInstance.appUser.mid == adminId)
@@ -83,7 +91,14 @@ internal fun AdminTweetEditDialog(tweet: Tweet, onDismiss: () -> Unit) {
                             }.also { uploaded[uri] = it }
                         }
                     }
-                    retainedAttachments + newAttachments
+                    // Publish in the arranged order.
+                    val newByUri = filesToUpload.zip(newAttachments).toMap()
+                    draftAtSave.map {
+                        when (it) {
+                            is EditorAttachment.Stored -> it.media
+                            is EditorAttachment.Upload -> newByUri.getValue(it.uri)
+                        }
+                    }
                 } else null
                 check(HproseInstance.appUser.mid == adminId)
                 HproseInstance.editTweetAsAdmin(tweet, editedContent, attachments, privacyChange)
@@ -127,9 +142,14 @@ internal fun AdminTweetEditDialog(tweet: Tweet, onDismiss: () -> Unit) {
             onClearError = { error = null },
             showProgress = saving,
             maxVisibleLines = 10,
-            retainedAttachments = retainedAttachments,
-            retainedAttachmentBaseUrl = tweet.readNodeUrl ?: tweet.author?.baseUrl,
-            onRemoveRetainedAttachment = { retained.remove(it) },
+            draftAttachments = draft,
+            storedAttachmentBaseUrl = tweet.readNodeUrl ?: tweet.author?.baseUrl,
+            onRemoveStoredAttachment = { arranged.remove(EditorAttachment.Stored(it)) },
+            onMoveAttachment = { from, to ->
+                val moved = draft.toMutableList().apply { add(to, removeAt(from)) }
+                arranged.clear()
+                arranged.addAll(moved)
+            },
             submitDescription = stringResource(if (saving) R.string.saving else R.string.save)
         )
         ExitConfirmationDialog(

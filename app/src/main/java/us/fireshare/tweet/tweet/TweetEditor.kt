@@ -41,6 +41,7 @@ import us.fireshare.tweet.ui.components.AttachmentPreviewRow
 import us.fireshare.tweet.ui.components.CameraHandler
 import us.fireshare.tweet.ui.components.ComposeTextField
 import us.fireshare.tweet.ui.components.ComposeTopAppBar
+import us.fireshare.tweet.ui.components.EditorAttachment
 import us.fireshare.tweet.utils.FileSizeUtils
 
 @Composable
@@ -62,9 +63,12 @@ internal fun TweetEditor(
     showActions: Boolean = true,
     showProgress: Boolean = false,
     maxVisibleLines: Int = 12,
-    retainedAttachments: List<MimeiFileType> = emptyList(),
-    retainedAttachmentBaseUrl: String? = null,
-    onRemoveRetainedAttachment: (MimeiFileType) -> Unit = {},
+    // Editing a tweet: every attachment, stored and newly picked, in the order the
+    // user arranged. Without it the previews follow `attachments` as picked.
+    draftAttachments: List<EditorAttachment>? = null,
+    storedAttachmentBaseUrl: String? = null,
+    onRemoveStoredAttachment: (MimeiFileType) -> Unit = {},
+    onMoveAttachment: ((from: Int, to: Int) -> Unit)? = null,
     submitDescription: String = stringResource(R.string.send)
 ) {
     val context = LocalContext.current
@@ -123,11 +127,15 @@ internal fun TweetEditor(
                     minHeight = 176.dp
                 )
                 AttachmentPreviewRow(
-                    attachments = attachments,
-                    onRemoveAttachment = { attachments.remove(it) },
-                    retainedAttachments = retainedAttachments,
-                    retainedAttachmentBaseUrl = retainedAttachmentBaseUrl,
-                    onRemoveRetainedAttachment = onRemoveRetainedAttachment,
+                    attachments = draftAttachments ?: attachments.map { EditorAttachment.Upload(it) },
+                    onRemoveAttachment = {
+                        when (it) {
+                            is EditorAttachment.Upload -> attachments.remove(it.uri)
+                            is EditorAttachment.Stored -> onRemoveStoredAttachment(it.media)
+                        }
+                    },
+                    storedAttachmentBaseUrl = storedAttachmentBaseUrl,
+                    onMoveAttachment = onMoveAttachment,
                     enabled = !isBusy
                 )
                 for (warning in fileSizeWarnings) {
