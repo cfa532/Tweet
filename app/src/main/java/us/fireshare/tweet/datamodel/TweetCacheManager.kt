@@ -377,6 +377,43 @@ object TweetCacheManager {
         HproseInstance.dao.deleteCachedTweetsFromCache(cacheKey)
     }
 
+    private const val COMMENT_LISTS_WIPED_KEY = "commentListsWipedAfterDeletionFix"
+
+    /**
+     * One-time removal of every cached comment list, for comments deleted before the
+     * deletion fix of Dec 2026. Those rows stayed in their lists and the comment merge
+     * never drops a row, so a deleted comment kept showing until the cache expired.
+     * A list is keyed by its parent's mid and every comment carries that parent in
+     * [Tweet.parentTweetId], so one row filed under its own parent identifies the whole
+     * list. Lists refill from the server the next time their detail screen opens.
+     * Uses the context's DAO because it runs from Application.onCreate, before
+     * [HproseInstance.dao] is assigned.
+     */
+    suspend fun wipeCachedCommentListsOnce(context: Context) = withContext(Dispatchers.IO) {
+        val prefs = context.getSharedPreferences("tweet_cache_maintenance", Context.MODE_PRIVATE)
+        if (prefs.getBoolean(COMMENT_LISTS_WIPED_KEY, false)) return@withContext
+
+        val dao = TweetCacheDatabase.getInstance(context).tweetDao()
+        val listKeys = mutableSetOf<MimeiId>()
+        val pageSize = 500
+        var offset = 0
+        while (true) {
+            val page = dao.getCachedTweets(offset, pageSize)
+            page.forEach { row ->
+                if (row.originalTweet.parentTweetId == row.uid) listKeys.add(row.uid)
+            }
+            if (page.size < pageSize) break
+            offset += pageSize
+        }
+
+        synchronized(cacheLock) {
+            memoryCache.entries.removeAll { it.value.uid in listKeys }
+        }
+        listKeys.forEach { dao.deleteCachedTweetsFromCache(it) }
+        prefs.edit().putBoolean(COMMENT_LISTS_WIPED_KEY, true).apply()
+        Timber.tag("TweetCacheManager").d("Wiped ${listKeys.size} cached comment lists")
+    }
+
     /**
      * Evict least recently used tweet entries from memory cache until at or below capacity.
      * Caller must hold [cacheLock]. Database is unchanged; only in-memory cache is trimmed.

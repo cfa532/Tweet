@@ -29,6 +29,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import timber.log.Timber
 import us.fireshare.tweet.datamodel.BlackList
+import us.fireshare.tweet.datamodel.TweetCacheManager
 import us.fireshare.tweet.datamodel.User
 import us.fireshare.tweet.service.BadgeStateManager
 import us.fireshare.tweet.service.CleanUpWorker
@@ -145,6 +146,14 @@ class TweetApplication : Application(), ComponentCallbacks2 {
                 CleanUpWorker.cleanupMediaCaches(this@TweetApplication)
             } catch (e: Exception) {
                 Timber.tag("MediaCacheCleanup").e(e, "Launch media cleanup failed")
+            }
+        }
+
+        applicationScope.launch {
+            try {
+                TweetCacheManager.wipeCachedCommentListsOnce(this@TweetApplication)
+            } catch (e: Exception) {
+                Timber.tag("TweetCacheManager").e(e, "Cached comment list wipe failed")
             }
         }
 
