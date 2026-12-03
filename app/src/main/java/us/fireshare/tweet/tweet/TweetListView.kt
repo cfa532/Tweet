@@ -1115,12 +1115,14 @@ fun TweetListView(
                 }
             }
 
-            // Cached rows can reach the bottom while their initial/refresh read is
-            // still running. Keep the backend wait visible there as well as on pagination.
+            // Profile reads stay silent; a user pull has its own progress indicator.
+            // Other lists retain their existing initialization and pagination feedback.
             item(key = "loading_spinner") {
                 AnimatedVisibility(
                     visible = visibleTweets.isNotEmpty() && (
-                        isRefreshingAtBottom || isInitializingData || isInitialLoading || isRefreshingAtTop
+                        isRefreshingAtTop ||
+                            (context != "appUserProfile" && !context.startsWith("userProfile_") &&
+                                (isRefreshingAtBottom || isInitializingData || isInitialLoading))
                     ),
                     enter = fadeIn(animationSpec = tween(300)) + slideInVertically(
                         animationSpec = tween(300),

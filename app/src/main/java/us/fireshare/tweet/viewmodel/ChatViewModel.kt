@@ -511,28 +511,31 @@ class ChatViewModel @AssistedInject constructor(
      * down: from the local cache while it has any older than the oldest shown, then
      * from the server, before the oldest message held. A pull also retries a failed
      * server request; scrolling does not, so a failure cannot loop.
+     * Returns whether older messages were found; null means busy, empty, or failed.
      */
-    suspend fun loadOlderMessages(isPull: Boolean = false) {
+    suspend fun loadOlderMessages(isPull: Boolean = false): Boolean? {
         val currentMessages = _chatMessages.value
-        if (currentMessages.isEmpty()) return
+        if (currentMessages.isEmpty()) return null
         // Scrolling and pulling can both ask at once, from background threads.
-        if (!_isLoadingOlderMessages.compareAndSet(expect = false, update = true)) return
+        if (!_isLoadingOlderMessages.compareAndSet(expect = false, update = true)) return null
         try {
             val oldestTimestamp = currentMessages.minOf { it.timestamp }
             val localOlder = chatRepository.loadOlderMessagesBySession(receiptId, oldestTimestamp, OLDER_PAGE_SIZE)
                 .map { it.toChatMessage() }
             if (localOlder.isNotEmpty()) {
                 _chatMessages.update { messages -> (localOlder + messages).sortedBy { it.timestamp } }
-                return
+                return true
             }
             if (restoreReachedStart) {
                 _serverHistory.value = ServerHistory.REACHED_START
-                return
+                return false
             }
             if (isPull && _serverHistory.value == ServerHistory.FAILED) {
                 _serverHistory.value = ServerHistory.MORE
             }
-            if (_serverHistory.value != ServerHistory.MORE) return
+            if (_serverHistory.value != ServerHistory.MORE) {
+                return if (_serverHistory.value == ServerHistory.REACHED_START) false else null
+            }
             try {
                 val batch = HproseInstance.fetchChatHistory(
                     receiptId, page = 0, pageSize = OLDER_PAGE_SIZE, before = oldestTimestamp
@@ -548,12 +551,14 @@ class ChatViewModel @AssistedInject constructor(
                     _serverHistory.value = ServerHistory.REACHED_START
                 }
                 Timber.tag("ChatViewModel").d("Loaded ${older.size} older messages from the server")
+                return older.isNotEmpty()
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 Timber.tag("ChatViewModel").e(e, "Error loading older messages from the server")
                 _serverHistory.value = ServerHistory.FAILED
                 _toastMessage.value = chatErrorMessage(appContext, e, R.string.older_messages_load_failed)
+                return null
             }
         } finally {
             _isLoadingOlderMessages.value = false

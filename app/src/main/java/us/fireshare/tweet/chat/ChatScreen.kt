@@ -155,14 +155,13 @@ fun ChatScreen(
     val keyboardController = LocalSoftwareKeyboardController.current
     val context = LocalContext.current
     val isLoadingOlderMessages by viewModel.isLoadingOlderMessages.collectAsState()
-    val serverHistory by viewModel.serverHistory.collectAsState()
-    // A pull shows the pull indicator instead of the in-list spinner.
+    // Only a user-initiated pull shows a history loading indicator.
     var isPullLoading by remember { mutableStateOf(false) }
-    val showOlderSpinner = isLoadingOlderMessages && !isPullLoading
-    val showNoMoreMessages = serverHistory == ChatViewModel.ServerHistory.REACHED_START &&
+    // Completion feedback belongs to an empty pull, not automatic history loading.
+    var showNoMoreMessagesAfterPull by remember { mutableStateOf(false) }
+    val showNoMoreMessages = showNoMoreMessagesAfterPull &&
         chatMessages.isNotEmpty() && !isLoadingOlderMessages
-    val leadingNonMessageItemCount =
-        (if (showOlderSpinner) 1 else 0) + (if (showNoMoreMessages) 1 else 0)
+    val leadingNonMessageItemCount = if (showNoMoreMessages) 1 else 0
     var didApplyInitialMessageAnchor by remember { mutableStateOf(false) }
 
     fun openChatVideoInSharedViewer(message: ChatMessage, tappedAttachmentMid: String) {
@@ -235,9 +234,13 @@ fun ChatScreen(
         onRefresh = {
             if (!isLoadingOlderMessages) {
                 coroutineScope.launch {
+                    showNoMoreMessagesAfterPull = false
                     isPullLoading = true
                     try {
-                        withContext(Dispatchers.IO) { viewModel.loadOlderMessages(isPull = true) }
+                        val foundOlderMessages = withContext(Dispatchers.IO) {
+                            viewModel.loadOlderMessages(isPull = true)
+                        }
+                        showNoMoreMessagesAfterPull = foundOlderMessages == false
                     } finally {
                         isPullLoading = false
                     }
@@ -404,36 +407,7 @@ fun ChatScreen(
                         state = listState,
                         verticalArrangement = Arrangement.Top
                     ) {
-                        // Show loading indicator at the top when loading older messages
-                        if (showOlderSpinner) {
-                            item {
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(vertical = 16.dp),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.Center
-                                    ) {
-                                        CircularProgressIndicator(
-                                            modifier = Modifier.size(16.dp),
-                                            strokeWidth = 2.dp,
-                                            color = MaterialTheme.colorScheme.primary
-                                        )
-                                        Spacer(modifier = Modifier.width(8.dp))
-                                        Text(
-                                            text = stringResource(R.string.loading_older_messages),
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
-                                        )
-                                    }
-                                }
-                            }
-                        }
-
-                        // Show "No more messages" indicator at the top if no more messages
+                        // Show completion feedback only after an empty pull to refresh
                         if (showNoMoreMessages) {
                             item {
                                 Box(
