@@ -4519,27 +4519,27 @@ object HproseInstance {
             "appuserid" to appUser.mid,
             "hostid" to (parentTweet.author?.hostIds?.first() ?: "")
         )
-        try {
-            val parentAuthor = parentTweet.author ?: fetchUser(parentTweet.authorId)
-                ?: throw IllegalStateException("Parent tweet author is not available")
-            val targetUser = if (nodeSupportsCommentDelegation(parentAuthor)) appUser else parentAuthor
-            val rawResponse = try {
-                runWrite<Any>(targetUser, "delComment", entry, params, TOGGLE_MUTATION_TIMEOUT_MS)
-            } catch (e: Exception) {
-                Timber.tag("delComment").e(e, "Exception calling runMApp for delComment, tweetId: ${parentTweet.mid}, commentId: $commentId")
-                throw e
-            }
-            val response = unwrapV2Response<Boolean>(rawResponse)
-
-            if (response == true) {
-                adoptWriteRouteForReads(parentAuthor, entry)
-                // Post notification for successful comment deletion
-                TweetNotificationCenter.post(TweetEvent.CommentDeleted(commentId, parentTweet.mid))
-                callback(commentId)
-            }
+        // Failures propagate: TweetViewModel.deleteComment undoes its optimistic removal
+        // only when this throws.
+        val parentAuthor = parentTweet.author ?: fetchUser(parentTweet.authorId)
+            ?: throw IllegalStateException("Parent tweet author is not available")
+        val targetUser = if (nodeSupportsCommentDelegation(parentAuthor)) appUser else parentAuthor
+        val rawResponse = try {
+            runWrite<Any>(targetUser, "delComment", entry, params, TOGGLE_MUTATION_TIMEOUT_MS)
         } catch (e: Exception) {
-            Timber.tag("delComment()").e(e)
+            Timber.tag("delComment").e(e, "Exception calling runMApp for delComment, tweetId: ${parentTweet.mid}, commentId: $commentId")
+            throw e
         }
+        // The backend answers {success: true, commentId, count}, or {success: false,
+        // message} for a refused or failed deletion; unwrap yields null for the latter.
+        if (unwrapV2Response<Any>(rawResponse) !is Map<*, *>) {
+            throw Exception("Failed to delete comment $commentId")
+        }
+
+        adoptWriteRouteForReads(parentAuthor, entry)
+        // Post notification for successful comment deletion
+        TweetNotificationCenter.post(TweetEvent.CommentDeleted(commentId, parentTweet.mid))
+        callback(commentId)
     }
 
     /**

@@ -423,9 +423,14 @@ class TweetViewModel @AssistedInject constructor(
             pageNumber.toInt(),
             pageSize
         )
-        val newComments = fetched.filterNotNull()
+        val fetchedComments = fetched.filterNotNull()
 
         _comments.update { currentComments ->
+            // A page fetched before a delete reached the server (or served by a node
+            // that has not synced it yet) still lists the deleted comment, and this merge
+            // takes every page row. Checked inside update so a delete that lands while
+            // the merge retries is still honored.
+            val newComments = fetchedComments.filterNot { TweetCacheManager.isTweetDeleted(it.mid) }
             val newCommentIds = newComments.map { it.mid }.toSet()
             val mergedComments = newComments + currentComments.filterNot { it.mid in newCommentIds }
             val finalComments = mergedComments.sortedByDescending { it.timestamp }
@@ -610,6 +615,10 @@ class TweetViewModel @AssistedInject constructor(
      * Delete a comment with optimistic updates for better UX
      */
     suspend fun deleteComment(commentId: MimeiId, comment: Tweet) {
+        // Record the deletion before the optimistic removal, as tweet deletion does:
+        // it blocks the comment in pages still in flight (see loadComments) and drops
+        // its cached rows, which would otherwise paint it back on the next open.
+        TweetCacheManager.evictDeletedTweet(commentId)
         try {
             // Optimistically remove the comment from the UI immediately
             optimisticallyRemoveComment(commentId)
@@ -619,6 +628,8 @@ class TweetViewModel @AssistedInject constructor(
         } catch (e: Exception) {
             // If backend call fails, revert the optimistic update
             Timber.tag("TweetViewModel").e(e, "Error deleting comment: ${e.message}")
+            TweetCacheManager.unmarkDeletedTweets(setOf(commentId))
+            TweetCacheManager.saveCommentsByParent(commentsCacheParentTweetId, listOf(comment))
             revertCommentRemoval(comment)
             throw e // Re-throw to let UI handle the error if needed
         }
@@ -1313,14 +1324,20 @@ class TweetViewModel @AssistedInject constructor(
                             // Only handle if this is the parent tweet for the comment
                             if (event.parentTweetId == tweetState.value.mid) {
                                 // Remove the comment from the comments list
+                                var removedHere = false
                                 _comments.update { currentComments ->
                                     currentComments.filterNot { it.mid == event.commentId }
+                                        .also { removedHere = it.size != currentComments.size }
                                 }
 
-                                // Update comment count
-                                _tweetState.value = tweetState.value.copy(
-                                    commentCount = max(0, tweetState.value.commentCount - 1)
-                                )
+                                // The screen that deleted the comment already removed it and
+                                // lowered the count in deleteComment; lowering it again here
+                                // would count the deletion twice.
+                                if (removedHere) {
+                                    _tweetState.value = tweetState.value.copy(
+                                        commentCount = max(0, tweetState.value.commentCount - 1)
+                                    )
+                                }
                             }
                         }
 
