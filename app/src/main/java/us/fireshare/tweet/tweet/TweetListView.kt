@@ -199,7 +199,7 @@ private fun TweetSkeletonLoader(modifier: Modifier = Modifier, count: Int = 3) {
             }
             HorizontalDivider(
                 modifier = Modifier.padding(horizontal = 16.dp),
-                color = MaterialTheme.colorScheme.outline.copy(alpha = 0.1f)
+                color = MaterialTheme.colorScheme.outline
             )
         }
     }
@@ -1109,7 +1109,7 @@ fun TweetListView(
                                 .padding(top = 4.dp, bottom = 8.dp)
                                 .padding(horizontal = 1.dp),
                             thickness = 1.dp,
-                            color = MaterialTheme.colorScheme.outline.copy(alpha = 0.1f)
+                            color = MaterialTheme.colorScheme.outline
                         )
                     }
                 }

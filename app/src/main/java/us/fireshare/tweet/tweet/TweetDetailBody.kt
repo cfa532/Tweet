@@ -104,9 +104,8 @@ fun TweetDetailBody(
         tweet.originalTweetId == null
 
     Surface(
-        // Apply border to the entire TweetBlock
         shape = MaterialTheme.shapes.medium,
-        tonalElevation = 2.dp
+        color = MaterialTheme.colorScheme.background
     ) {
         Column(
             modifier = Modifier
@@ -143,7 +142,8 @@ fun TweetDetailBody(
             }
             // Tweet detail's content
             Surface(
-                shape = MaterialTheme.shapes.small, // Inner border
+                shape = MaterialTheme.shapes.small,
+                color = MaterialTheme.colorScheme.background,
                 modifier = Modifier
                     .padding(start = 4.dp, top = 0.dp, bottom = 0.dp, end = 4.dp)
             ) {

@@ -641,11 +641,13 @@ fun TweetDetailScreen(
                             commentsCoordinator.isPaused = visible
                         }
                     )
-                    HorizontalDivider(
-                        modifier = Modifier.padding(top = 1.dp, bottom = 8.dp),
-                        thickness = 0.5.dp,
-                        color = MaterialTheme.colorScheme.outline
-                    )
+                    if (comments.isNotEmpty()) {
+                        HorizontalDivider(
+                            modifier = Modifier.padding(top = 1.dp, bottom = 8.dp),
+                            thickness = 1.dp,
+                            color = MaterialTheme.colorScheme.outline
+                        )
+                    }
                 }
 
                 // Comment area, in priority order:
@@ -674,7 +676,7 @@ fun TweetDetailScreen(
                             HorizontalDivider(
                                 modifier = Modifier.padding(horizontal = 1.dp),
                                 thickness = 1.dp,
-                                color = MaterialTheme.colorScheme.outline.copy(alpha = 0.1f)
+                                color = MaterialTheme.colorScheme.outline
                             )
                         }
                     }
