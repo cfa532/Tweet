@@ -839,7 +839,7 @@ private fun QuotePreviewCard(original: Tweet) {
     ) {
         Column(Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                if (author != null) UserAvatar(author, size = 22)
+                if (author != null) UserAvatar(author, size = 28)
                 TweetHeaderText(
                     authorName = author?.name,
                     username = author?.username,
