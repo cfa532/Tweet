@@ -39,16 +39,12 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.layout.positionInWindow
-import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
@@ -90,7 +86,7 @@ fun TweetDetailBody(
     hasFinishedInitialTweetLoad: Boolean = false,
     onRetryInitialTweetLoad: (() -> Unit)? = null,
     onExpandReply: (() -> Unit)? = null,
-    onVideoVisibilityChanged: ((Boolean) -> Unit)? = null
+    onQuotedTweetChanged: ((Tweet?) -> Unit)? = null
 ) {
     val tweet by viewModel.tweetState.collectAsState()
     val navController = LocalNavController.current
@@ -232,8 +228,7 @@ fun TweetDetailBody(
                         if (visualMediaAttachments.isNotEmpty()) {
                             AttachmentBrowser(
                                 mediaItems = visualMediaAttachments,
-                                viewModel = viewModel,
-                                onVideoVisibilityChanged = onVideoVisibilityChanged
+                                viewModel = viewModel
                             )
                         }
                         
@@ -253,8 +248,11 @@ fun TweetDetailBody(
                         val cachedOriginal = remember(tweet.originalTweetId) {
                             tweet.originalTweetId?.let { TweetCacheManager.getCachedTweetMemoryOnly(it) }
                         }
-                        var originalTweet by remember { mutableStateOf<Tweet?>(cachedOriginal) }
-                        var isLoadingOriginal by remember { mutableStateOf(cachedOriginal == null) }
+                        var originalTweet by remember(tweet.originalTweetId) { mutableStateOf<Tweet?>(cachedOriginal) }
+                        var isLoadingOriginal by remember(tweet.originalTweetId) { mutableStateOf(cachedOriginal == null) }
+                        LaunchedEffect(originalTweet) {
+                            onQuotedTweetChanged?.invoke(originalTweet)
+                        }
 
                         LaunchedEffect(tweet.originalTweetId) {
                             if (tweet.originalTweetId != null && tweet.originalAuthorId != null) {
@@ -290,7 +288,7 @@ fun TweetDetailBody(
                             Surface(
                                 shape = RoundedCornerShape(8.dp),
                                 tonalElevation = 2.dp,
-                                modifier = Modifier.padding(start = 40.dp, top = 4.dp, end = 0.dp)
+                                modifier = Modifier.padding(top = 4.dp)
                                     .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(8.dp))
                             ) {
                                 Box(
@@ -309,7 +307,7 @@ fun TweetDetailBody(
                             Surface(
                                 shape = RoundedCornerShape(8.dp),
                                 tonalElevation = 2.dp,
-                                modifier = Modifier.padding(start = 40.dp, top = 4.dp, end = 0.dp)
+                                modifier = Modifier.padding(top = 4.dp)
                                     .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(8.dp))
                             ) {
                                 // Use activity scope to ensure same ViewModel instance is shared
@@ -329,7 +327,7 @@ fun TweetDetailBody(
                             Surface(
                                 shape = RoundedCornerShape(8.dp),
                                 tonalElevation = 2.dp,
-                                modifier = Modifier.padding(start = 40.dp, top = 4.dp, end = 0.dp)
+                                modifier = Modifier.padding(top = 4.dp)
                                     .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(8.dp))
                             ) {
                                 Text(
@@ -368,10 +366,8 @@ fun TweetDetailBody(
 @Composable
 fun AttachmentBrowser(
     mediaItems: List<MimeiFileType>,
-    viewModel: TweetViewModel,
-    onVideoVisibilityChanged: ((Boolean) -> Unit)? = null
+    viewModel: TweetViewModel
 ) {
-    val rootView = LocalView.current
     // Stabilize attachments to prevent recomposition issues (like iOS implementation)
     val stableAttachments = remember(mediaItems.map { it.mid }) {
         mediaItems
@@ -385,42 +381,11 @@ fun AttachmentBrowser(
     val pagerState = rememberPagerState(pageCount = { stableAttachments.size })
     val attachmentShape = RoundedCornerShape(8.dp)
 
-    // Hysteresis + only-notify-on-change to prevent shake when portrait video is ~50% visible during scroll
-    var lastReportedVisible by remember { mutableStateOf<Boolean?>(null) }
-    val visibilityCallback = rememberUpdatedState(onVideoVisibilityChanged)
-
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .background(Color.Transparent)
-            .then(
-                if (onVideoVisibilityChanged != null) {
-                    Modifier.onGloballyPositioned { layoutCoordinates ->
-                        val totalHeight = layoutCoordinates.size.height.toFloat()
-                        if (totalHeight > 0) {
-                            val windowPos = layoutCoordinates.positionInWindow()
-                            val top = windowPos.y
-                            val bottom = top + totalHeight
-                            val displayFrame = android.graphics.Rect()
-                            rootView.getWindowVisibleDisplayFrame(displayFrame)
-                            val visibleTop = kotlin.math.max(displayFrame.top.toFloat(), top)
-                            val visibleBottom = kotlin.math.min(displayFrame.bottom.toFloat(), bottom)
-                            val visibleHeight = kotlin.math.max(0f, visibleBottom - visibleTop)
-                            val ratio = (visibleHeight / totalHeight).coerceIn(0f, 1f)
-                            // Hysteresis: visible >= 0.6, not visible <= 0.4, else keep previous (avoids flip at 0.5)
-                            val visible = when {
-                                ratio >= 0.6f -> true
-                                ratio <= 0.4f -> false
-                                else -> lastReportedVisible ?: (ratio >= 0.5f)
-                            }
-                            if (lastReportedVisible != visible) {
-                                lastReportedVisible = visible
-                                visibilityCallback.value?.invoke(visible)
-                            }
-                        }
-                    }
-                } else Modifier
-            )
+
     ) {
         Surface(
             modifier = Modifier.fillMaxWidth(),
@@ -451,7 +416,8 @@ fun AttachmentBrowser(
                         onVideoCompleted = null,
                         useIndependentVideoMute = true,
                         enableTapToShowControls = true,
-                        enableCoordinator = false
+                        // Off-page neighbours must not report vertical visibility as candidates.
+                        enableCoordinator = pagerState.currentPage == page
                     )
                 }
             }

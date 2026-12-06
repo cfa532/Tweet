@@ -181,9 +181,12 @@ fun TweetDetailScreen(
     )
     val coroutineScope = rememberCoroutineScope()
 
-    // Per-instance coordinator for comment video playback (iOS CommentsVideoPlaybackCoordinator pattern)
+    // Per-instance coordinator for all videos on this detail screen
     // This ensures comment videos don't interfere with the feed's coordinator state.
     val commentsCoordinator = remember { VideoPlaybackCoordinator() }
+    var quotedTweetForPlayback by remember(tweet.mid, tweet.originalTweetId) {
+        mutableStateOf<Tweet?>(null)
+    }
 
     // Scroll-based top app bar visibility
     var previousFirstVisibleItemIndex by remember { mutableIntStateOf(0) }
@@ -504,13 +507,10 @@ fun TweetDetailScreen(
         }
     }
 
-    // Build video list from comments on the per-instance coordinator.
-    // This doesn't touch the shared feed coordinator, so navigating back preserves the feed's state.
-    LaunchedEffect(comments) {
-        if (comments.isNotEmpty()) {
-            commentsCoordinator.buildVideoList(comments)
-            Timber.tag("TweetDetailScreen").d("Built comment video list with ${comments.size} comments")
-        }
+    // Main attachments, the loaded quote and comments share one playback owner.
+    // Rebuild together so comment pagination cannot discard a header video's registration.
+    LaunchedEffect(tweet, quotedTweetForPlayback, comments) {
+        commentsCoordinator.buildVideoList(listOf(tweet) + listOfNotNull(quotedTweetForPlayback) + comments)
     }
 
     // Clear the per-instance coordinator when leaving.
@@ -522,7 +522,7 @@ fun TweetDetailScreen(
     }
 
     // Provide the per-instance coordinator to all child composables (TweetItem, MediaGrid, VideoPreview)
-    // so comment videos use the comments coordinator instead of the shared feed coordinator.
+    // so main, embedded and comment videos share this screen's playback selection.
     androidx.compose.runtime.CompositionLocalProvider(LocalVideoCoordinator provides commentsCoordinator) {
     Scaffold(
         modifier = Modifier.imePadding(),
@@ -637,9 +637,7 @@ fun TweetDetailScreen(
                         hasFinishedInitialTweetLoad = hasFinishedInitialTweetLoad,
                         onRetryInitialTweetLoad = { tweetLoadAttempt++ },
                         onExpandReply = { isReplyBoxExpanded = true },
-                        onVideoVisibilityChanged = { visible ->
-                            commentsCoordinator.isPaused = visible
-                        }
+                        onQuotedTweetChanged = { quotedTweetForPlayback = it }
                     )
                     if (comments.isNotEmpty()) {
                         HorizontalDivider(

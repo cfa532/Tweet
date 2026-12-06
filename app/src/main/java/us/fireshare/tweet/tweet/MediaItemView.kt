@@ -167,8 +167,7 @@ fun MediaItemView(
                     videoCoordinator.syncToFullScreenPlayer()
                     videoCoordinator.stopAllVideos()
                 } else {
-                    // Detail main-tweet videos are intentionally outside the comments coordinator;
-                    // seed fullscreen from the exact media payload instead.
+                    // Standalone media without a coordinator supplies its own fullscreen list.
                     FullScreenPlayerManager.setVideoListFromMediaItems(params.mediaItems, params.index)
                 }
                 VideoManager.suspendFeedActivityForFullScreen(tappedVideoMid)
