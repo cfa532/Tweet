@@ -58,7 +58,6 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
-import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
@@ -436,13 +435,6 @@ fun TweetDetailScreen(
                 isRefreshingAtBottom = true
                 val started = System.currentTimeMillis()
                 val newCommentsCount = try {
-                    // Yield one frame so the spinner item is composed into the
-                    // LazyColumn before we scroll to it — otherwise the layout
-                    // hasn't seen the new item yet.
-                    withFrameNanos { }
-                    val targetIndex = (listState.layoutInfo.totalItemsCount - 1).coerceAtLeast(0)
-                    runCatching { listState.animateScrollToItem(targetIndex) }
-
                     withContext(Dispatchers.IO) {
                         var count: Int
                         do {
@@ -719,35 +711,23 @@ fun TweetDetailScreen(
                     }
                 }
 
-                // Show bottom pagination spinner. Suppressed while pull-to-refresh
-                // is running so its indicator is the only spinner on screen.
-                if (isRefreshingAtBottom && !isRefreshingAtTop) {
-                    item {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(16.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
+                // Keep the footer in the list even when idle so loading and end-of-list
+                // feedback never change the content height or move the comments.
+                item(key = "comments_pagination_footer") {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(56.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        // Pull-to-refresh already has its own indicator.
+                        if (isRefreshingAtBottom && !isRefreshingAtTop) {
                             CircularProgressIndicator(
                                 modifier = Modifier.size(20.dp),
                                 color = MaterialTheme.colorScheme.primary,
                                 strokeWidth = 2.5.dp
                             )
-                        }
-                    }
-                }
-
-                // "No more comments" flash — shown briefly when at the bottom with
-                // nothing more to load (mirrors iOS CommentListView.showNoMoreComments).
-                if (showNoMoreComments && !isRefreshingAtBottom) {
-                    item {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(vertical = 24.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
+                        } else if (showNoMoreComments && !isRefreshingAtBottom) {
                             Text(
                                 text = stringResource(R.string.no_more_comments),
                                 style = MaterialTheme.typography.bodyMedium,
