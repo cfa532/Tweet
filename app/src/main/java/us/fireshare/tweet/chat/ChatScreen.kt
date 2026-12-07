@@ -620,6 +620,8 @@ fun ChatItem(
     val guestReminderText = stringResource(R.string.guest_reminder)
     
     val pendingAttachment = message.localAttachmentUri?.takeIf { isSentByCurrentUser }
+    val resendingMessageIds by viewModel.resendingMessageIds.collectAsState()
+    val isResending = message.id in resendingMessageIds
 
     // Determine if this is the last message from this party
     val currentMessageIndex = messages.indexOf(message)
@@ -785,12 +787,18 @@ fun ChatItem(
                 }
             }
 
-            // Show failure icon for failed messages sent by current user (behind message)
-            if (isSentByCurrentUser && !message.success) {
+            // Keep retry progress visible until delivery succeeds or fails.
+            if (isSentByCurrentUser && isResending) {
+                Spacer(modifier = Modifier.width(4.dp))
+                CircularProgressIndicator(
+                    modifier = Modifier.size(20.dp).align(Alignment.CenterVertically),
+                    strokeWidth = 2.dp
+                )
+            } else if (isSentByCurrentUser && !message.success) {
                 Spacer(modifier = Modifier.width(4.dp))
                 Icon(
                     imageVector = Icons.Default.Error,
-                    contentDescription = stringResource(R.string.message_failed_send_tap_error),
+                    contentDescription = stringResource(R.string.message_failed_send_tap_retry),
                     tint = MaterialTheme.colorScheme.error,
                     modifier = Modifier
                         .size(20.dp)

@@ -382,7 +382,7 @@
     <string name="files_too_large">文件必须小于 512MB</string>
     <string name="camera_permission_required">需要相机权限</string>
     <string name="sending_attachment_background">正在后台发送附件…</string>
-    <string name="message_failed_send_tap_error">消息发送失败，点击查看错误详情</string>
+    <string name="message_failed_send_tap_retry">消息发送失败，点击重试</string>
     <string name="video_error">视频错误</string>
     <string name="previous_video">上一个视频</string>
     <string name="next_video">下一个视频</string>

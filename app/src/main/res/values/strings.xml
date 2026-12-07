@@ -343,7 +343,7 @@
     <string name="files_too_large">Files must be smaller than 512MB</string>
     <string name="camera_permission_required">Camera permission required</string>
     <string name="sending_attachment_background">Sending attachment in background...</string>
-    <string name="message_failed_send_tap_error">Message failed to send - tap to see error details</string>
+    <string name="message_failed_send_tap_retry">Message failed to send - tap to retry</string>
     <string name="video_error">Video Error</string>
     <string name="previous_video">Previous Video</string>
     <string name="next_video">Next Video</string>

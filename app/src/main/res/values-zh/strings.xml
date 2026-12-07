@@ -25,7 +25,7 @@
     <string name="failed_to_save_image">保存圖片失敗</string>
     <string name="camera_permission_required">需要相機權限</string>
     <string name="sending_attachment_background">正在後台上傳附件...</string>
-    <string name="message_failed_send_tap_error">消息發送失敗 - 點擊查看錯誤詳情</string>
+    <string name="message_failed_send_tap_retry">消息發送失敗 - 點擊重試</string>
     <string name="more">更多</string>
     <string name="video_error">視頻錯誤</string>
     <string name="close">關閉</string>

@@ -30,7 +30,7 @@
     <string name="camera_permission_required">カメラの権限が必要です</string>
     <string name="attachment_upload_failed">添付ファイルのアップロードに失敗しました。ネットワーク接続を確認して、もう一度お試しください。</string>
     <string name="sending_attachment_background">添付ファイルをバックグラウンドで送信中...</string>
-    <string name="message_failed_send_tap_error">メッセージの送信に失敗しました - タップしてエラー詳細を確認</string>
+    <string name="message_failed_send_tap_retry">メッセージの送信に失敗しました - タップして再試行</string>
     <string name="more">その他</string>
     <string name="video_error">動画エラー</string>
     <string name="close">閉じる</string>

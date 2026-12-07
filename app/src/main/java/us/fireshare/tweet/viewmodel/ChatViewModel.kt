@@ -20,6 +20,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.getAndUpdate
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import timber.log.Timber
@@ -61,6 +62,9 @@ class ChatViewModel @AssistedInject constructor(
     // Toast message state
     private val _toastMessage = MutableStateFlow<String?>(null)
     val toastMessage: StateFlow<String?> get() = _toastMessage.asStateFlow()
+
+    private val _resendingMessageIds = MutableStateFlow<Set<String>>(emptySet())
+    val resendingMessageIds: StateFlow<Set<String>> = _resendingMessageIds.asStateFlow()
 
     // Pagination state
     private val _isLoadingOlderMessages = MutableStateFlow(false)
@@ -569,36 +573,33 @@ class ChatViewModel @AssistedInject constructor(
      * Resend a failed message
      */
     suspend fun resendMessage(message: ChatMessage) {
+        if (message.success || _resendingMessageIds.getAndUpdate { it + message.id }.contains(message.id)) return
         Timber.tag("ChatViewModel").d("Attempting to resend message: ${message.id}")
-        // A failed attachment send is pending, not stored: it is stored below or
-        // goes back through the upload worker as a new pending message.
-        PendingChatUploads.remove(message.id)
-        val localAttachmentUri = message.localAttachmentUri
-        if (localAttachmentUri != null) {
-            // The upload itself failed: upload again.
-            _chatMessages.update { messages -> messages.filterNot { it.id == message.id } }
-            sendMessageWithAttachment(message.content.orEmpty(), localAttachmentUri.toUri(), appContext)
-            return
-        }
-        
-        // Reset the message to sending state with updated timestamp
-        val currentTime = System.currentTimeMillis()
         val resendingMessage = message.copy(
-            success = true, 
+            success = true,
             errorMsg = null,
-            timestamp = currentTime
+            timestamp = System.currentTimeMillis()
         )
-        Timber.tag("ChatViewModel").d("Updated timestamp from ${message.timestamp} to $currentTime")
-        
-        _chatMessages.update { messages ->
-            messages.map { if (it.id == message.id) resendingMessage else it }.sortedBy { it.timestamp }
-        }
-        chatRepository.insertMessage(resendingMessage)
-        
         try {
-            // Send message and get result
+            val localAttachmentUri = message.localAttachmentUri
+            if (localAttachmentUri != null) {
+                // The upload itself failed: upload again.
+                PendingChatUploads.remove(message.id)
+                _chatMessages.update { messages -> messages.filterNot { it.id == message.id } }
+                sendMessageWithAttachment(message.content.orEmpty(), localAttachmentUri.toUri(), appContext)
+                return
+            }
+
+            // Keep the stored failure until the server confirms delivery;
+            // retry progress is separate from success.
             val (success, errorMsg) = HproseInstance.sendMessage(receiptId, resendingMessage)
-            
+            val resultMessage = resendingMessage.copy(success = success, errorMsg = errorMsg)
+            chatRepository.insertMessage(resultMessage)
+            PendingChatUploads.remove(message.id)
+            _chatMessages.update { messages ->
+                messages.map { if (it.id == message.id) resultMessage else it }.sortedBy { it.timestamp }
+            }
+
             if (success) {
                 Timber.tag("ChatViewModel").d("Message resent successfully: ${message.content}")
                 
@@ -606,7 +607,7 @@ class ChatViewModel @AssistedInject constructor(
                 val previewMessage = chatSessionRepository.updateChatSessionWithMessage(
                     appUser.mid,
                     receiptId,
-                    resendingMessage,
+                    resultMessage,
                     hasNews = false
                 )
                 chatListViewModel?.updateSession(previewMessage, hasNews = false)
@@ -614,21 +615,24 @@ class ChatViewModel @AssistedInject constructor(
                 // Trigger scroll to bottom
                 _shouldScrollToBottom.value = true
             } else {
-                // Message failed to send again, update with failure status
-                val failedMessage = resendingMessage.copy(success = false, errorMsg = errorMsg)
-                _chatMessages.update { messages ->
-                    messages.map { if (it.id == message.id) failedMessage else it }
-                }
-                chatRepository.insertMessage(failedMessage)
+                _toastMessage.value = errorMsg ?: appContext.getString(R.string.error_send_outgoing_message)
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             Timber.tag("ChatViewModel").e(e, "Error resending message")
             // Update message with failure status
             val failedMessage = resendingMessage.copy(success = false, errorMsg = e.message ?: "Network error")
             _chatMessages.update { messages ->
-                messages.map { if (it.id == message.id) failedMessage else it }
+                messages.map { if (it.id == message.id) failedMessage else it }.sortedBy { it.timestamp }
             }
-            chatRepository.insertMessage(failedMessage)
+            if (message.localAttachmentUri == null) {
+                chatRepository.insertMessage(failedMessage)
+                PendingChatUploads.remove(message.id)
+            }
+            _toastMessage.value = failedMessage.errorMsg
+        } finally {
+            _resendingMessageIds.update { it - message.id }
         }
     }
 
