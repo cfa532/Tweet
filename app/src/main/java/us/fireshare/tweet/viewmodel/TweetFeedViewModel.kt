@@ -75,6 +75,24 @@ class TweetFeedViewModel @Inject constructor() : ViewModel() {
     private var isMainFeedAtTop = true
     private val tweetRowTimestamps = mutableMapOf<MimeiId, Long>()
 
+    // Cache-first paging for a signed-in user's main feed, as on iOS. While the user
+    // scrolls, a page the cache can fill is shown from the cache and the server is not
+    // asked, so a fling never waits at the bottom spinner. When the scroll stops, the
+    // pages on screen are re-read in full for fresh counts, and the other cache-shown
+    // pages are re-read with the ids already held, which get_tweet_feed answers with
+    // stubs instead of full tweets. Cached pages drift from server pages by the null
+    // slots the cache does not keep, so a page's known ids include its neighbours'.
+    private val pageReadLock = Any()
+    private val pageTweetIds = mutableMapOf<Int, List<MimeiId>>()
+    private val cacheOnlyPages = mutableSetOf<Int>()
+    private val pageFullReadAt = mutableMapOf<Int, Long>()
+    private val minimumFullReadIntervalMs = 60_000L
+    @Volatile
+    private var isFeedScrolling = false
+    private var stopReadJob: Job? = null
+
+    private data class DeferredPageRead(val page: Int, val isFullRead: Boolean, val wasOwed: Boolean)
+
     private fun rememberTweetRowTimestamps(tweets: List<Tweet>) {
         tweets.forEach { tweet ->
             tweet.rowTimestamp?.let { rowTimestamp ->
@@ -326,8 +344,16 @@ class TweetFeedViewModel @Inject constructor() : ViewModel() {
         
         _tweets.value = emptyList()
         tweetRowTimestamps.clear()
+        // Page bookkeeping describes the previous account's feed.
+        stopReadJob?.cancel()
+        stopReadJob = null
+        synchronized(pageReadLock) {
+            pageTweetIds.clear()
+            cacheOnlyPages.clear()
+            pageFullReadAt.clear()
+        }
         initState.value = true
-        
+
         // Re-initialize after a short delay to ensure appUser state is updated
         viewModelScope.launch(IO) {
             kotlinx.coroutines.delay(100) // Small delay to ensure state consistency
@@ -610,6 +636,20 @@ class TweetFeedViewModel @Inject constructor() : ViewModel() {
                 return cachedTweets
             }
 
+            // A full cached page is this page's answer while scrolling; the server read
+            // waits for the scroll to stop. A short cached page is the cache running
+            // out, and only the server can say whether the feed ends there.
+            if (pageNumber > 0 && cachedTweets.size >= pageSize) {
+                synchronized(pageReadLock) {
+                    pageTweetIds[pageNumber] = cachedTweets.map { it.mid }
+                    cacheOnlyPages.add(pageNumber)
+                }
+                if (!isFeedScrolling) {
+                    readCacheShownPagesFromServer(emptyList())
+                }
+                return cachedTweets
+            }
+
             /**
              * Load tweet feed from network with error handling
              * */
@@ -617,6 +657,7 @@ class TweetFeedViewModel @Inject constructor() : ViewModel() {
                 HproseInstance.getTweetFeed(
                     pageNumber = pageNumber,
                     pageSize = pageSize,
+                    knownTweets = if (pageNumber > 0) knownTweetsAround(pageNumber) else emptyMap(),
                     onRetry = { attempt, maxRetries ->
                         // Show retry message when no tweets are loaded yet
                         if (_tweets.value.isEmpty() && pageNumber == 0) {
@@ -666,6 +707,10 @@ class TweetFeedViewModel @Inject constructor() : ViewModel() {
                 tweetsWithNulls
             } else {
                 mergeTweetsIntoFeed(validTweets)
+                synchronized(pageReadLock) {
+                    pageTweetIds[pageNumber] = validTweets.map { it.mid }
+                    cacheOnlyPages.remove(pageNumber)
+                }
                 tweetsWithNulls
             }
 
@@ -674,6 +719,89 @@ class TweetFeedViewModel @Inject constructor() : ViewModel() {
         } finally {
             if (lockedPageZero) {
                 pageZeroFetchMutex.unlock()
+            }
+        }
+    }
+
+    /** The feed's tweets on [page] and its neighbours, sent as get_tweet_feed's known ids. */
+    private fun knownTweetsAround(page: Int): Map<MimeiId, Tweet> {
+        val ids = synchronized(pageReadLock) {
+            (page - 1..page + 1).flatMap { pageTweetIds[it].orEmpty() }.toSet()
+        }
+        if (ids.isEmpty()) return emptyMap()
+        return _tweets.value.filter { it.mid in ids }.associateBy { it.mid }
+    }
+
+    /** Main feed scroll activity, reported by its TweetListView. */
+    fun onFeedScrollActivity(isScrolling: Boolean, visibleTweetIds: List<MimeiId>) {
+        isFeedScrolling = isScrolling
+        if (!isScrolling) {
+            readCacheShownPagesFromServer(visibleTweetIds)
+        }
+    }
+
+    /**
+     * Read the server for pages shown from the cache. Pages holding a visible tweet are
+     * read in full, at most once a minute each; the other cache-shown pages are read
+     * with their known ids. Reads run one at a time and stop when scrolling resumes,
+     * handing unread pages back for the next stop.
+     */
+    private fun readCacheShownPagesFromServer(visibleTweetIds: List<MimeiId>) {
+        if (appUser.isGuest()) return
+        val visible = visibleTweetIds.toSet()
+        val now = System.currentTimeMillis()
+        val reads = synchronized(pageReadLock) {
+            val fullPages = pageTweetIds.filter { (page, ids) ->
+                ids.any { it in visible } &&
+                    now - (pageFullReadAt[page] ?: 0L) >= minimumFullReadIntervalMs
+            }.keys.sorted()
+            val knownPages = (cacheOnlyPages - fullPages.toSet()).sorted()
+            val claimed = fullPages.map { DeferredPageRead(it, true, it in cacheOnlyPages) } +
+                knownPages.map { DeferredPageRead(it, false, true) }
+            fullPages.forEach { pageFullReadAt[it] = now }
+            cacheOnlyPages.removeAll(claimed.map { it.page }.toSet())
+            claimed
+        }
+        if (reads.isEmpty()) return
+
+        val previous = stopReadJob
+        stopReadJob = viewModelScope.launch(IO) {
+            previous?.join()
+            for ((index, read) in reads.withIndex()) {
+                if (isFeedScrolling || !HproseInstance.isOnline.value) {
+                    releaseUnreadPages(reads.drop(index))
+                    return@launch
+                }
+                try {
+                    val rows = HproseInstance.getTweetFeed(
+                        pageNumber = read.page,
+                        pageSize = TW_CONST.PAGE_SIZE,
+                        knownTweets = if (read.isFullRead) emptyMap() else knownTweetsAround(read.page)
+                    )
+                    val valid = rows.filterNotNull()
+                    rememberTweetRowTimestamps(valid)
+                    mergeTweetsIntoFeed(valid)
+                    synchronized(pageReadLock) {
+                        pageTweetIds[read.page] = valid.map { it.mid }
+                    }
+                    Timber.tag("TweetFeedViewModel").d(
+                        "Stop read page=${read.page} full=${read.isFullRead} raw=${rows.size} valid=${valid.size}"
+                    )
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Timber.tag("TweetFeedViewModel").w(e, "Stop read of page ${read.page} failed")
+                    releaseUnreadPages(listOf(read))
+                }
+            }
+        }
+    }
+
+    private fun releaseUnreadPages(reads: List<DeferredPageRead>) {
+        synchronized(pageReadLock) {
+            reads.forEach { read ->
+                if (read.isFullRead) pageFullReadAt.remove(read.page)
+                if (read.wasOwed) cacheOnlyPages.add(read.page)
             }
         }
     }

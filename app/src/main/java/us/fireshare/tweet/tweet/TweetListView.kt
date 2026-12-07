@@ -246,7 +246,10 @@ fun TweetListView(
     onScrolledToTop: (() -> Unit)? = null, // Callback after scroll-to-top completes (e.g. reset navbar/toolbar)
     onHeaderVisibilityChange: ((Boolean) -> Unit)? = null,
     onPullRefresh: (suspend () -> Unit)? = null,
-    externalRefreshToken: Int? = null
+    externalRefreshToken: Int? = null,
+    // Scroll start/stop, with the tweets on screen at a stop. The main feed uses it to
+    // hold its server page reads until the user stops scrolling.
+    onScrollActivity: ((isScrolling: Boolean, visibleTweetIds: List<MimeiId>) -> Unit)? = null
 
 ) {
     // Inject SharedViewModel to get TweetListViewModel
@@ -802,6 +805,16 @@ fun TweetListView(
                 isUserScrollActive = isScrolling
                 if (scrollingStopped) {
                     lastScrollStoppedAt = now
+                }
+                if (scrollingStarted || scrollingStopped) {
+                    val visibleTweetIds = if (scrollingStopped) {
+                        layoutInfo.visibleItemsInfo.mapNotNull { item ->
+                            (item.key as? String)?.takeIf { it in visibleTweetIndexById }
+                        }
+                    } else {
+                        emptyList()
+                    }
+                    onScrollActivity?.invoke(isScrolling, visibleTweetIds)
                 }
 
                 // Throttle VideoPlaybackCoordinator scroll direction updates

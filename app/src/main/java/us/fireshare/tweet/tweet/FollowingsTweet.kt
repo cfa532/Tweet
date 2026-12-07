@@ -78,7 +78,8 @@ fun FollowingsTweet(
                 },
                 context = "followingsTweet",
                 scrollToTopTrigger = scrollToTopTrigger,
-                onPullRefresh = { viewModel.syncAppUserForUserPull() }
+                onPullRefresh = { viewModel.syncAppUserForUserPull() },
+                onScrollActivity = viewModel::onFeedScrollActivity
             )
         }
     }

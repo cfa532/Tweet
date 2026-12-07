@@ -3037,20 +3037,28 @@ object HproseInstance {
         pageSize: Int = 5,
         entry: String = "get_tweet_feed",
         maxRetries: Int = 1,
+        knownTweets: Map<MimeiId, Tweet> = emptyMap(),
         onRetry: ((attempt: Int, maxRetries: Int) -> Unit)? = null
     ): List<Tweet?> = getTweetFeedInternal(
         pageNumber = pageNumber,
         pageSize = pageSize,
         entry = entry,
         maxRetries = maxRetries,
+        knownTweets = knownTweets,
         onRetry = onRetry
     )
 
+    /**
+     * [knownTweets] are tweets the caller already shows. Their ids go to get_tweet_feed
+     * as `known`, and the server answers those slots with a `{"mid", "known": true}`
+     * stub, which is returned here as the caller's own tweet.
+     */
     private suspend fun getTweetFeedInternal(
         pageNumber: Int,
         pageSize: Int,
         entry: String,
         maxRetries: Int,
+        knownTweets: Map<MimeiId, Tweet>,
         onRetry: ((attempt: Int, maxRetries: Int) -> Unit)? = null
     ): List<Tweet?> {
         if (!isOnline.value) {
@@ -3082,6 +3090,9 @@ object HproseInstance {
             appUser.hostIds?.first()?.let { hostId ->
                 params["hostid"] = hostId
             }
+        }
+        if (entry == "get_tweet_feed" && knownTweets.isNotEmpty()) {
+            params["known"] = org.json.JSONArray(knownTweets.keys.toList()).toString()
         }
         
         var lastFailureWasTimeout = false
@@ -3194,6 +3205,11 @@ object HproseInstance {
                     // If the element is null, keep it as null
                     if (tweetJson == null) {
                         null
+                    } else if (tweetJson["known"] == true) {
+                        val mid = tweetJson["mid"] as? String
+                        knownTweets[mid] ?: throw IllegalStateException(
+                            "get_tweet_feed returned a stub for $mid, which was not sent as known"
+                        )
                     } else {
                         // Try to decode the tweet
                         try {
