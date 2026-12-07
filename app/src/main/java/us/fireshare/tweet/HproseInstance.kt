@@ -23,6 +23,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -5734,29 +5735,43 @@ object HproseInstance {
         }
     }
 
-    private suspend fun raceUserRoutes(owner: User, candidates: List<String>): UserRouteRaceResult? = coroutineScope {
+    /**
+     * A coroutineScope would wait for cancelled losers whose blocking Hprose
+     * calls still hold a socket. Give each read-only batch its own scope so the
+     * first valid response returns immediately. Cancellation of the caller's
+     * select still cancels every attempt in finally; only the winner is merged.
+     */
+    private suspend fun <T> firstSuccessfulRoute(
+        addresses: List<String>,
+        read: suspend (String) -> T?
+    ): T? {
+        val attempts = CoroutineScope(Dispatchers.IO)
+        try {
+            val activeJobs = addresses.map { address ->
+                attempts.async { read(address) }
+            }.toMutableList()
+            while (activeJobs.isNotEmpty()) {
+                val (completed, result) = select<Pair<Deferred<T?>, T?>> {
+                    activeJobs.forEach { job -> job.onAwait { job to it } }
+                }
+                activeJobs.remove(completed)
+                if (result != null) return result
+            }
+            return null
+        } finally {
+            attempts.cancel()
+        }
+    }
+
+    private suspend fun raceUserRoutes(owner: User, candidates: List<String>): UserRouteRaceResult? {
         for ((batchIndex, batch) in candidates.chunked(3).withIndex()) {
             Timber.tag("fetchUserForDetail").d(
                 "Racing get_user batch ${batchIndex + 1} with ${batch.size} route(s) for ${owner.mid}"
             )
-            val activeJobs = batch.map { address ->
-                async(Dispatchers.IO) { readUserAtRoute(owner, address) }
-            }.toMutableList()
-
-            var winner: UserRouteRaceResult? = null
-            while (activeJobs.isNotEmpty() && winner == null) {
-                val (completed, result) = select<Pair<Deferred<UserRouteRaceResult?>, UserRouteRaceResult?>> {
-                    activeJobs.forEach { job -> job.onAwait { job to it } }
-                }
-                activeJobs.remove(completed)
-                if (result != null) winner = result
-            }
-            activeJobs.forEach { it.cancel() }
-
-            if (winner != null) return@coroutineScope winner
+            val winner = firstSuccessfulRoute(batch) { address -> readUserAtRoute(owner, address) }
+            if (winner != null) return winner
         }
-
-        null
+        return null
     }
 
     /**
@@ -5770,7 +5785,7 @@ object HproseInstance {
         params: Map<String, Any>,
         requiredFormat: String?,
         excludedRoutes: Set<String>
-    ): TweetRouteRaceResult? = coroutineScope {
+    ): TweetRouteRaceResult? {
         val candidates = getProviderCandidatesForDetail(tweetId)
             .filterNot { normalizeIPHealthCacheKey(it) in excludedRoutes }
 
@@ -5778,47 +5793,35 @@ object HproseInstance {
             Timber.tag("fetchTweetFromProviders").d(
                 "Racing get_tweet batch ${batchIndex + 1} with ${batch.size} route(s) for $tweetId"
             )
-            val activeJobs = batch.map { address ->
-                async(Dispatchers.IO) {
-                    try {
-                        val baseUrl = normalizeHealthCheckUrl(address).removeSuffix("/")
-                        withTimeoutOrNull(15_000L) {
-                            val service = storageCompatibleRequestedService(
-                                baseUrl,
-                                author,
-                                params,
-                                requiredFormat,
-                                timeoutMillis = 15_000
-                            )
-                            val raw = service.runMApp<Any>("get_tweet", params)
-                            val tweetData = unwrapV2Response<Map<String, Any>>(raw)
-                                ?: return@withTimeoutOrNull null
-                            if (tweetData["mid"] != tweetId || tweetData["authorId"] != author.mid) {
-                                return@withTimeoutOrNull null
-                            }
-                            TweetRouteRaceResult(tweetData, normalizedServerBaseUrl(baseUrl))
+            val winner = firstSuccessfulRoute(batch) { address ->
+                try {
+                    val baseUrl = normalizeHealthCheckUrl(address).removeSuffix("/")
+                    withTimeoutOrNull(15_000L) {
+                        val service = storageCompatibleRequestedService(
+                            baseUrl,
+                            author,
+                            params,
+                            requiredFormat,
+                            timeoutMillis = 15_000
+                        )
+                        val raw = service.runMApp<Any>("get_tweet", params)
+                        val tweetData = unwrapV2Response<Map<String, Any>>(raw)
+                            ?: return@withTimeoutOrNull null
+                        if (tweetData["mid"] != tweetId || tweetData["authorId"] != author.mid) {
+                            return@withTimeoutOrNull null
                         }
-                    } catch (e: kotlinx.coroutines.CancellationException) {
-                        throw e
-                    } catch (e: Exception) {
-                        Timber.tag("fetchTweetFromProviders").d(e, "get_tweet failed via $address")
-                        null
+                        TweetRouteRaceResult(tweetData, normalizedServerBaseUrl(baseUrl))
                     }
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Timber.tag("fetchTweetFromProviders").d(e, "get_tweet failed via $address")
+                    null
                 }
-            }.toMutableList()
-
-            var winner: TweetRouteRaceResult? = null
-            while (activeJobs.isNotEmpty() && winner == null) {
-                val (completed, result) = select<Pair<Deferred<TweetRouteRaceResult?>, TweetRouteRaceResult?>> {
-                    activeJobs.forEach { job -> job.onAwait { job to it } }
-                }
-                activeJobs.remove(completed)
-                if (result != null) winner = result
             }
-            activeJobs.forEach { it.cancel() }
-            if (winner != null) return@coroutineScope winner
+            if (winner != null) return winner
         }
-        null
+        return null
     }
 
     /**

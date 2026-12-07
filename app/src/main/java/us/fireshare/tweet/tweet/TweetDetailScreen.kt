@@ -315,10 +315,13 @@ fun TweetDetailScreen(
             // nothing left to take it down.
             val load = coroutineScope.launch(Dispatchers.IO) {
                 try {
-                    // The detail read of the tweet records the node that served it, and
-                    // comments are read from that node (and the read is what makes the
-                    // node sync the tweet's comments). Cached comments are already shown.
-                    snapshotFlow { hasFinishedInitialTweetLoad }.first { it }
+                    // Cached parents already identify a comments read route. Start page
+                    // zero alongside the fresh tweet read as soon as that cache lands.
+                    // A new deep link still waits for get_tweet to establish its route.
+                    snapshotFlow {
+                        hasFinishedInitialTweetLoad ||
+                            (!tweet.readNodeUrl.isNullOrBlank() && tweet.commentCount > 0)
+                    }.first { it }
                     reloadFirstCommentPages()
                 } catch (e: kotlinx.coroutines.CancellationException) {
                     throw e
@@ -471,8 +474,8 @@ fun TweetDetailScreen(
 
     // On open and every five minutes, reload from the current provider without
     // triggering a cross-node refresh_tweet sync.
-    // Comments load above, once this initial read has finished, with one delayed reread. The server (`get_comments`) now handles
-    // cleaning up genuinely-stale comment IDs itself, so the client no longer
+    // Comments load independently above once their parent route is known, with one
+    // delayed reread. The server (`get_comments`) handles stale comment IDs, so the client no longer
     // needs to sync individual comments.
     LaunchedEffect(tweetLoadAttempt) {
         hasFinishedInitialTweetLoad = false
