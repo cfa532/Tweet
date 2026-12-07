@@ -53,7 +53,6 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
@@ -268,12 +267,12 @@ fun ChatListScreen(
                 verticalArrangement = Arrangement.Top
             ) {
                 items(filteredChatSessions, key = {it.id}) { chatSession ->
-                    ChatSession(chatSession, navController, viewModel)
                     HorizontalDivider(
-                        modifier = Modifier.padding(vertical = 0.8.dp).alpha(0.7f),
-                        thickness = 1.dp,
-                        color = MaterialTheme.colorScheme.tertiary
+                        modifier = Modifier.padding(horizontal = 8.dp),
+                        thickness = 0.5.dp,
+                        color = MaterialTheme.colorScheme.outline
                     )
+                    ChatSession(chatSession, navController, viewModel)
                 }
                 item {
                     if (filteredChatSessions.isEmpty()) {
@@ -458,6 +457,8 @@ fun ChatSession(
 
     Row(
         modifier = Modifier
+            .fillMaxWidth()
+            .height(64.dp)
             .padding(8.dp)
             .pointerInput(Unit) {
                 detectTapGestures(
@@ -472,7 +473,8 @@ fun ChatSession(
                         showDeleteButton = true
                     }
                 )
-            }
+            },
+        verticalAlignment = Alignment.CenterVertically
     ) {
         Box(
             modifier = Modifier
