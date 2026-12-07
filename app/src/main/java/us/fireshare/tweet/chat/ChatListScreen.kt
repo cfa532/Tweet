@@ -534,7 +534,9 @@ fun ChatSession(
                 } else {
                     chatMessage.content ?: ""
                 },
-                style = MaterialTheme.typography.bodyLarge
+                style = MaterialTheme.typography.bodyLarge,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
         }
         
