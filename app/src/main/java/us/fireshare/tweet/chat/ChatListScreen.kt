@@ -67,6 +67,7 @@ import kotlinx.coroutines.withContext
 import timber.log.Timber
 import us.fireshare.tweet.HproseInstance.appUser
 import us.fireshare.tweet.R
+import us.fireshare.tweet.ui.components.WriteFailures
 import us.fireshare.tweet.datamodel.ChatSession
 import us.fireshare.tweet.navigation.BottomNavigationBar
 import us.fireshare.tweet.navigation.LocalNavController
@@ -558,7 +559,7 @@ fun ChatSession(
                                 throw e
                             } catch (e: Exception) {
                                 Timber.tag("ChatListScreen").e(e, "Failed to delete chat")
-                                Toast.makeText(context, chatErrorMessage(context, e, R.string.chat_delete_failed), Toast.LENGTH_LONG).show()
+                                WriteFailures.report(chatErrorMessage(context, e, R.string.chat_delete_failed))
                             }
                         }
                     }

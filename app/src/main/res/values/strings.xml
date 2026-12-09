@@ -127,6 +127,9 @@
     <string name="recommendation">Recommendation</string>
     <string name="update_following">Update following status</string>
     <string name="follow_operation_failed">Follow operation failed. Please try again.</string>
+    <string name="favorite_update_failed">Like update failed. Please try again.</string>
+    <string name="bookmark_update_failed">Bookmark update failed. Please try again.</string>
+    <string name="pin_update_failed">Pin update failed. Please try again.</string>
     <string name="follow_operation_failed_refresh_message">Please refresh your following list to update it.</string>
     <string name="post_your_reply">Post your reply</string>
     <string name="reply">Reply</string>

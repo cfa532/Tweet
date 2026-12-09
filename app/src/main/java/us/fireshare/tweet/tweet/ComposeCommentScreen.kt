@@ -60,7 +60,7 @@ fun ComposeCommentScreen(
 
     // Start listening to tweet and comment notifications
     LaunchedEffect(Unit) {
-        tweetViewModel.startListeningToNotifications(context)
+        tweetViewModel.startListeningToNotifications()
         tweetFeedViewModel.setNotificationContext(context)
     }
 

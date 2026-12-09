@@ -1,7 +1,6 @@
 package us.fireshare.tweet.tweet
 
 import android.os.Build
-import android.widget.Toast
 import androidx.annotation.RequiresApi
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -53,6 +52,7 @@ import timber.log.Timber
 import us.fireshare.tweet.HproseInstance
 import us.fireshare.tweet.HproseInstance.appUser
 import us.fireshare.tweet.R
+import us.fireshare.tweet.ui.components.WriteFailures
 import us.fireshare.tweet.datamodel.TW_CONST
 import us.fireshare.tweet.datamodel.Tweet
 import us.fireshare.tweet.datamodel.TweetCacheManager
@@ -214,7 +214,6 @@ fun CommentDropdownMenu(comment: Tweet, parentTweetViewModel: TweetViewModel?) {
     val context = LocalContext.current
     
     // Capture string resource at composable level to avoid context capture warnings
-    val deleteFailedMessage = stringResource(R.string.comment_delete_failed)
     val guestReminderText = stringResource(R.string.guest_reminder)
 
     // Dismiss popup menu when comment is deleted or becomes unavailable
@@ -291,13 +290,7 @@ fun CommentDropdownMenu(comment: Tweet, parentTweetViewModel: TweetViewModel?) {
                                 } catch (e: Exception) {
                                     Timber.tag("CommentDropdownMenu")
                                         .e(e, "Error deleting comment: ${e.message}")
-                                    withContext(Dispatchers.Main) {
-                                        Toast.makeText(
-                                            context,
-                                            deleteFailedMessage,
-                                            Toast.LENGTH_LONG
-                                        ).show()
-                                    }
+                                    WriteFailures.report(R.string.comment_delete_failed)
                                 }
                             }
                         }

@@ -168,6 +168,9 @@
     <string name="fans">粉絲</string>
     <string name="follow">關注</string>
     <string name="follow_operation_failed">關注操作失敗，請重試。</string>
+    <string name="favorite_update_failed">按讚更新失敗，請重試。</string>
+    <string name="bookmark_update_failed">書籤更新失敗，請重試。</string>
+    <string name="pin_update_failed">置頂更新失敗，請重試。</string>
     <string name="followings">關注中</string>
     <string name="guest_reminder">請登入或註冊</string>
     <string name="host_id">主機 ID</string>

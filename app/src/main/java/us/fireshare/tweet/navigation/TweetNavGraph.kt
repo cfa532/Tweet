@@ -49,6 +49,7 @@ import us.fireshare.tweet.HproseInstance
 import us.fireshare.tweet.HproseInstance.appUser
 import us.fireshare.tweet.HproseInstance.appUserState
 import us.fireshare.tweet.R
+import us.fireshare.tweet.ui.components.WriteFailureDialog
 import us.fireshare.tweet.HproseInstance.getAlphaIds
 import us.fireshare.tweet.chat.ChatListScreen
 import us.fireshare.tweet.chat.ChatScreen
@@ -330,6 +331,7 @@ fun TweetNavGraph(
                 { workId -> navController.navigate(NavTweet.ComposeTweet(workId)) }
             }
         )
+        WriteFailureDialog()
     }
 }
 

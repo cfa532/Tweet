@@ -303,7 +303,6 @@ fun TweetDetailScreen(
         withContext(Dispatchers.IO) {
             viewModel.loadCachedCommentsForDetailOpen()
         }
-        viewModel.setNotificationContext(context)
         viewModel.startListeningToNotifications()
 
         hasLoadedPage0 = true

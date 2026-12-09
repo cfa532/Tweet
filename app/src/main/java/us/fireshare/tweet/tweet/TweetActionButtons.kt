@@ -40,6 +40,7 @@ import kotlinx.coroutines.withContext
 import timber.log.Timber
 import us.fireshare.tweet.HproseInstance.appUser
 import us.fireshare.tweet.R
+import us.fireshare.tweet.ui.components.WriteFailures
 import us.fireshare.tweet.datamodel.Tweet
 import us.fireshare.tweet.datamodel.UserActions
 import us.fireshare.tweet.navigation.ComposeComment
@@ -123,7 +124,6 @@ fun RetweetButton(viewModel: TweetViewModel, color: Color? = null, commentParent
     var lastRetweetTap by remember(viewModel, tweet.mid) { mutableLongStateOf(-RETWEET_TAP_DEBOUNCE_MS) }
     val navController = LocalNavController.current
     val context = LocalContext.current
-    val errorMessage = stringResource(R.string.tweet_failed)
     val guestReminderText = stringResource(R.string.guest_reminder)
     val retweetContentColor = if (hasRetweeted) {
         MaterialTheme.colorScheme.primary
@@ -151,7 +151,7 @@ fun RetweetButton(viewModel: TweetViewModel, color: Color? = null, commentParent
                     throw e
                 } catch (e: Exception) {
                     Timber.tag("RetweetButton").e(e, "Failed to retweet tweet ${tweet.mid}")
-                    Toast.makeText(context, errorMessage, Toast.LENGTH_LONG).show()
+                    WriteFailures.report(R.string.tweet_failed)
                 }
             }
         }

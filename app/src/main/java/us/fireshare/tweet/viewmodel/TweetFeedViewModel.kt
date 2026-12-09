@@ -1290,22 +1290,6 @@ class TweetFeedViewModel @Inject constructor() : ViewModel() {
                             }
                         }
 
-                        is TweetEvent.CommentUploadFailed -> {
-                            // Show failure toast
-                            val context = notificationContextRef?.get()
-                            if (context != null) {
-                                withContext(Main) {
-                                    Toast.makeText(
-                                        context,
-                                        context.getString(R.string.comment_failed),
-                                        Toast.LENGTH_LONG
-                                    ).show()
-                                }
-                            }
-                            Timber.tag("TweetFeedViewModel")
-                                .e("Comment upload failed: ${event.error}")
-                        }
-
                         is TweetEvent.CommentDeleted -> {
                             // Decrease comment count for parent tweet
                             withContext(Main) {

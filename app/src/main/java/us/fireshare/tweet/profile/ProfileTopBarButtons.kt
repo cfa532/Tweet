@@ -1,6 +1,5 @@
 package us.fireshare.tweet.profile
 
-import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.LocalActivity
 import androidx.compose.foundation.background
@@ -50,10 +49,8 @@ fun ProfileTopBarButton(
     val activity = LocalActivity.current as ComponentActivity
     val tweetFeedViewModel = hiltViewModel<TweetFeedViewModel>(viewModelStoreOwner = activity)
     val context = LocalContext.current
-    val followOperationFailed by appUserViewModel.followOperationFailed.collectAsState()
     
     // Capture string resources at composable level
-    val followOperationFailedText = stringResource(R.string.follow_operation_failed)
     val guestReminderText = stringResource(R.string.guest_reminder)
     val editText = stringResource(R.string.edit)
     val unfollowText = stringResource(R.string.unfollow)
@@ -66,19 +63,6 @@ fun ProfileTopBarButton(
         localIsFollowing = followings.contains(user.mid)
     }
     
-    // Show toast when follow operation fails
-    LaunchedEffect(followOperationFailed) {
-        if (followOperationFailed == user.mid) {
-            Toast.makeText(
-                context,
-                followOperationFailedText,
-                Toast.LENGTH_LONG
-            ).show()
-            // Reset the failure signal
-            appUserViewModel.clearFollowOperationFailed()
-        }
-    }
-
     // Determine button text based on user relationship
     val buttonText = when {
         user.mid == appUser.mid -> stringResource(R.string.edit)

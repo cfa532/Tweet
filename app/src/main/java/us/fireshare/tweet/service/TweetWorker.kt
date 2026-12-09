@@ -30,9 +30,8 @@ import us.fireshare.tweet.datamodel.MimeiFileType
 import us.fireshare.tweet.datamodel.MimeiId
 import us.fireshare.tweet.datamodel.TW_CONST
 import us.fireshare.tweet.datamodel.Tweet
-import us.fireshare.tweet.datamodel.TweetEvent
-import us.fireshare.tweet.datamodel.TweetNotificationCenter
 import us.fireshare.tweet.datamodel.User
+import us.fireshare.tweet.ui.components.WriteFailures
 
 @HiltWorker
 class UploadCommentWorker @AssistedInject constructor(
@@ -65,7 +64,7 @@ class UploadCommentWorker @AssistedInject constructor(
             // Stop if we've already tried twice (runAttemptCount >= 2)
             if (runAttemptCount >= 2) {
                 Timber.tag("UploadCommentWorker").d("Maximum retry attempts reached (attempt $runAttemptCount), giving up")
-                TweetNotificationCenter.postAsync(TweetEvent.CommentUploadFailed("Comment upload failed after 2 attempts"))
+                reportCommentFailure("Comment upload failed after 2 attempts")
                 cleanupPermissions()
                 return Result.failure()
             }
@@ -130,7 +129,7 @@ class UploadCommentWorker @AssistedInject constructor(
                 Timber.tag("UploadCommentWorker").e("Attachments upload failure")
                 // Only show toast on final attempt
                 if (runAttemptCount >= 1) {
-                    TweetNotificationCenter.postAsync(TweetEvent.CommentUploadFailed("Attachments upload failure"))
+                    reportCommentFailure("Attachments upload failure")
                 }
                 return Result.failure()
             }
@@ -176,7 +175,7 @@ class UploadCommentWorker @AssistedInject constructor(
             } else {
                 // Only show toast on final attempt
                 if (runAttemptCount >= 1) {
-                    TweetNotificationCenter.postAsync(TweetEvent.CommentUploadFailed("Comment upload failed"))
+                    reportCommentFailure("Comment upload failed")
                 }
                 cleanupPermissions()
                 return Result.failure()
@@ -190,7 +189,7 @@ class UploadCommentWorker @AssistedInject constructor(
             Timber.tag("UploadCommentWorker").e(e, "Error in doWork")
             // Only show toast on final attempt
             if (runAttemptCount >= 1) {
-                TweetNotificationCenter.postAsync(TweetEvent.CommentUploadFailed("Comment upload failed: ${e.message}"))
+                reportCommentFailure("Comment upload failed: ${e.message}")
             }
             cleanupPermissions()
             // Transient errors use the configured backoff for one retry; the
@@ -201,6 +200,12 @@ class UploadCommentWorker @AssistedInject constructor(
                 Result.failure()
             }
         }
+    }
+
+    /** A comment that could not be published stays reported until the user closes it. */
+    private fun reportCommentFailure(reason: String) {
+        Timber.tag("UploadCommentWorker").e("Comment upload failed: $reason")
+        WriteFailures.report(R.string.comment_failed)
     }
 }
 

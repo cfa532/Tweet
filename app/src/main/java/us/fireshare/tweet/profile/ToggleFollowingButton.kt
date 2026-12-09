@@ -1,6 +1,5 @@
 package us.fireshare.tweet.profile
 
-import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.LocalActivity
 import androidx.compose.foundation.border
@@ -44,10 +43,8 @@ fun ToggleFollowingButton(
     var localFollowState by remember { mutableStateOf(isFollowing) }
     val activity = LocalActivity.current as ComponentActivity
     val tweetFeedViewModel = hiltViewModel<TweetFeedViewModel>(viewModelStoreOwner = activity)
-    val followOperationFailed by appUserViewModel.followOperationFailed.collectAsState()
     
     // Capture string resources at composable level
-    val followOperationFailedText = stringResource(R.string.follow_operation_failed)
     val guestReminderText = stringResource(R.string.guest_reminder)
 
     // Update local state when followings change
@@ -55,19 +52,6 @@ fun ToggleFollowingButton(
         localFollowState = isFollowing
     }
     
-    // Show toast when follow operation fails
-    LaunchedEffect(followOperationFailed) {
-        if (followOperationFailed == userId) {
-            Toast.makeText(
-                context,
-                followOperationFailedText,
-                Toast.LENGTH_LONG
-            ).show()
-            // Reset the failure signal
-            appUserViewModel.clearFollowOperationFailed()
-        }
-    }
-
     DebouncedButton(
         text = if (localFollowState) stringResource(R.string.unfollow) else stringResource(R.string.follow),
         onClick = {

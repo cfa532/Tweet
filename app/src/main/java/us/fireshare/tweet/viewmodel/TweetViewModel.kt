@@ -37,6 +37,7 @@ import us.fireshare.tweet.BuildConfig
 import us.fireshare.tweet.HproseInstance
 import us.fireshare.tweet.HproseInstance.appUser
 import us.fireshare.tweet.R
+import us.fireshare.tweet.ui.components.WriteFailures
 import us.fireshare.tweet.datamodel.BlackList
 import us.fireshare.tweet.datamodel.MediaType
 import us.fireshare.tweet.datamodel.MimeiFileType
@@ -53,7 +54,6 @@ import us.fireshare.tweet.widget.createExoPlayer
 import java.io.File
 import java.io.FileOutputStream
 import java.lang.Integer.max
-import java.lang.ref.WeakReference
 import java.util.concurrent.TimeUnit
 
 // Fixed deep-link domain: iOS/Android open the app for these links; the
@@ -1179,14 +1179,7 @@ class TweetViewModel @AssistedInject constructor(
                 isFavorite,
                 SavedMutationUpdatePhase.ROLLBACK
             )
-            val context = notificationContextRef?.get()
-            if (context != null) {
-                Toast.makeText(
-                    context,
-                    "Failed to update favorite",
-                    Toast.LENGTH_SHORT
-                ).show()
-            }
+            WriteFailures.report(R.string.favorite_update_failed)
             Timber.tag("toggleFavorite").e(e, "Failed to update favorite ${originalTweet.mid}")
         }
     }
@@ -1234,14 +1227,7 @@ class TweetViewModel @AssistedInject constructor(
                 hasBookmarked,
                 SavedMutationUpdatePhase.ROLLBACK
             )
-            val context = notificationContextRef?.get()
-            if (context != null) {
-                Toast.makeText(
-                    context,
-                    "Failed to update bookmark",
-                    Toast.LENGTH_SHORT
-                ).show()
-            }
+            WriteFailures.report(R.string.bookmark_update_failed)
             Timber.tag("toggleBookmark").e(e, "Failed to update bookmark ${originalTweet.mid}")
         }
     }
@@ -1255,22 +1241,10 @@ class TweetViewModel @AssistedInject constructor(
         )
     }
 
-    private var notificationContextRef: WeakReference<Context>? = null
-
-    /**
-     * Set the context for showing toast messages in notifications
-     */
-    fun setNotificationContext(context: Context) {
-        notificationContextRef = WeakReference(context)
-    }
-
     /**
      * Listen to tweet notifications and update the tweet detail accordingly
      */
-    fun startListeningToNotifications(context: Context? = null) {
-        if (context != null) {
-            notificationContextRef = WeakReference(context)
-        }
+    fun startListeningToNotifications() {
         viewModelScope.launch {
             try {
                 Timber.tag("TweetViewModel")
@@ -1293,21 +1267,6 @@ class TweetViewModel @AssistedInject constructor(
                                         .sortedByDescending { it.timestamp }
                                 }
                             }
-                        }
-
-                        is TweetEvent.CommentUploadFailed -> {
-                            // Show failure toast
-                            val context = notificationContextRef?.get()
-                            if (context != null) {
-                                withContext(Main) {
-                                    Toast.makeText(
-                                        context,
-                                        context.getString(R.string.comment_failed),
-                                        Toast.LENGTH_LONG
-                                    ).show()
-                                }
-                            }
-                            Timber.tag("TweetViewModel").e("Comment upload failed: ${event.error}")
                         }
 
                         is TweetEvent.CommentSynced -> {

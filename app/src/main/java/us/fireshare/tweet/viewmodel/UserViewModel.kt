@@ -41,6 +41,7 @@ import us.fireshare.tweet.HproseInstance.getUserTweetsByType
 import us.fireshare.tweet.HproseInstance.loadCachedTweetsByAuthor
 import us.fireshare.tweet.HproseInstance.preferenceHelper
 import us.fireshare.tweet.R
+import us.fireshare.tweet.ui.components.WriteFailures
 import us.fireshare.tweet.datamodel.FeedResetReason
 import us.fireshare.tweet.datamodel.MimeiId
 import us.fireshare.tweet.datamodel.TW_CONST
@@ -139,10 +140,6 @@ class UserViewModel @AssistedInject constructor(
     private var followersRefreshedFromServer = false
     private var followingsRefreshedFromServer = false
     
-    // Signal for follow operation failures - emits userId when operation fails
-    private val _followOperationFailed = MutableStateFlow<MimeiId?>(null)
-    val followOperationFailed: StateFlow<MimeiId?> get() = _followOperationFailed.asStateFlow()
-
     var isLoading = MutableStateFlow(false)
 
     private val _bookmarks = MutableStateFlow<List<Tweet>>(emptyList())
@@ -501,13 +498,7 @@ class UserViewModel @AssistedInject constructor(
             
             if (uploadResult == null) {
                 Timber.tag("updateAvatar").e("Failed to upload avatar to IPFS")
-                withContext(Dispatchers.Main) {
-                    Toast.makeText(
-                        context,
-                        context.getString(R.string.avatar_update_failed),
-                        Toast.LENGTH_SHORT
-                    ).show()
-                }
+                WriteFailures.report(R.string.avatar_update_failed)
                 return
             }
             
@@ -567,14 +558,7 @@ class UserViewModel @AssistedInject constructor(
             throw e
         } catch (e: Exception) {
             Timber.tag("updateAvatar").e(e, "Error updating avatar")
-            withContext(Dispatchers.Main) {
-                Toast.makeText(
-                    context,
-                    e.message?.takeIf { it.isNotBlank() }
-                        ?: context.getString(R.string.avatar_update_failed),
-                    Toast.LENGTH_LONG
-                ).show()
-            }
+            WriteFailures.report(R.string.avatar_update_failed, e.message)
         } finally {
             isLoading.value = false
         }
@@ -690,7 +674,7 @@ class UserViewModel @AssistedInject constructor(
                         }
 
                         viewModelScope.launch(IO) { rollbackTweetFeed(newFollowingState) }
-                        _followOperationFailed.value = subjectUserId
+                        WriteFailures.report(R.string.follow_operation_failed)
                         cleanupObserver(followRequest.id)
                     }
                     WorkInfo.State.SUCCEEDED -> {
@@ -777,13 +761,6 @@ class UserViewModel @AssistedInject constructor(
             activeWorkObservers.remove(workId)
             pendingOperations.remove(registration.userId)
         }
-    }
-    
-    /**
-     * Clear the follow operation failed signal (called by UI after showing toast)
-     */
-    fun clearFollowOperationFailed() {
-        _followOperationFailed.value = null
     }
     
     override fun onCleared() {
@@ -1687,17 +1664,17 @@ class UserViewModel @AssistedInject constructor(
      * User can pin or unpin any tweet, including quoted or retweet by this user.
      * */
     suspend fun pinToTop(tweet: Tweet) {
-        HproseInstance.togglePinnedTweet(tweet.mid)?.let { isPinned ->
-            if (isPinned) {
-                // Pin order changes; the post's creation timestamp must not change.
-                applyPinnedTweets((listOf(tweet) + _pinnedTweets.value).distinctBy { it.mid })
-            } else {
-                applyPinnedTweets(_pinnedTweets.value.filterNot { it.mid == tweet.mid })
-            }
-            persistPinnedTweets()
-
-            // Don't override tweet count - it should come from server data, not local list size
+        val isPinned = HproseInstance.togglePinnedTweet(tweet.mid)
+            ?: return WriteFailures.report(R.string.pin_update_failed)
+        if (isPinned) {
+            // Pin order changes; the post's creation timestamp must not change.
+            applyPinnedTweets((listOf(tweet) + _pinnedTweets.value).distinctBy { it.mid })
+        } else {
+            applyPinnedTweets(_pinnedTweets.value.filterNot { it.mid == tweet.mid })
         }
+        persistPinnedTweets()
+
+        // Don't override tweet count - it should come from server data, not local list size
     }
 
 
@@ -1893,14 +1870,9 @@ class UserViewModel @AssistedInject constructor(
                 }
             }
         } else {
-            withContext(Dispatchers.Main) {
-                val userFriendlyMessage = us.fireshare.tweet.utils.ErrorMessageHelper.getUserFriendlyMessage(errorMessage, context)
-                Toast.makeText(
-                    context,
-                    userFriendlyMessage,
-                    Toast.LENGTH_SHORT
-                ).show()
-            }
+            WriteFailures.report(
+                us.fireshare.tweet.utils.ErrorMessageHelper.getUserFriendlyMessage(errorMessage, context)
+            )
         }
         isLoading.value = false
     }

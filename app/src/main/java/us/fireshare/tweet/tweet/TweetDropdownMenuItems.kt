@@ -43,6 +43,7 @@ import timber.log.Timber
 import us.fireshare.tweet.HproseInstance
 import us.fireshare.tweet.HproseInstance.appUser
 import us.fireshare.tweet.R
+import us.fireshare.tweet.ui.components.WriteFailures
 import us.fireshare.tweet.TweetApplication.Companion.applicationScope
 import us.fireshare.tweet.datamodel.Tweet
 import us.fireshare.tweet.navigation.LocalNavController
@@ -197,35 +198,15 @@ fun TweetDropdownMenuItems(
                                 Timber.tag("TweetDropdownMenuItems")
                                     .e(e, "Failed to delete tweet: ${e.message}")
 
-                                withContext(Main) {
-                                    val errorMessage = e.message ?: deleteFailedText
-                                    val displayMessage = when {
-                                        errorMessage.contains("Failed to delete tweet:") -> {
-                                            errorMessage.substringAfter("Failed to delete tweet: ").let {
-                                                if (it.length > 80) it.take(80) + "..." else it
-                                            }
-                                        }
-                                        errorMessage.length > 80 -> errorMessage.take(80) + "..."
-                                        else -> errorMessage
-                                    }
-
-                                    Toast.makeText(
-                                        context,
-                                        "$deleteFailedText: $displayMessage",
-                                        Toast.LENGTH_LONG
-                                    ).show()
-                                }
+                                val reason = e.message?.substringAfter("Failed to delete tweet: ")
+                                WriteFailures.report(
+                                    R.string.delete_failed,
+                                    reason?.let { if (it.length > 80) it.take(80) + "..." else it }
+                                )
                             } catch (e: Throwable) {
                                 Timber.tag("TweetDropdownMenuItems")
                                     .e(e, "Unexpected error deleting tweet: ${e.message}")
-
-                                withContext(Main) {
-                                    Toast.makeText(
-                                        context,
-                                        deleteFailedText,
-                                        Toast.LENGTH_LONG
-                                    ).show()
-                                }
+                                WriteFailures.report(R.string.delete_failed)
                             }
                         }
                     }
