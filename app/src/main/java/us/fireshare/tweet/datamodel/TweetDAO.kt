@@ -164,18 +164,12 @@ interface CachedTweetDao {
     fun getPermanentCachedTweets(): List<CachedTweet>
 
     /**
-     * Get cached tweets by user ID.
-     * Bookmarks and favorites are written sequentially in server order, so their
-     * cache timestamps must be read oldest-first. Regular tweet buckets continue
-     * to use newest-first tweet creation time.
+     * Get cached tweets by user ID, newest tweet first. Bookmark and favorite lists are
+     * not read here: they are stored by server rank and read one ranked page at a time
+     * ([getCachedTweetsInRange]).
      */
     @Query("SELECT * FROM CachedTweet WHERE uid = :userId " +
-            "ORDER BY " +
-            "CASE " +
-            "  WHEN uid LIKE 'bookmark_list_%' THEN -timestamp " +
-            "  WHEN uid LIKE 'favorite_list_%' THEN -timestamp " +
-            "  ELSE tweetTimestamp " +
-            "END DESC " +
+            "ORDER BY tweetTimestamp DESC " +
             "LIMIT :count OFFSET :offset")
     fun getCachedTweetsByUser(userId: MimeiId, offset: Int, count: Int): List<CachedTweet>
 
@@ -229,6 +223,18 @@ interface CachedTweetDao {
 
     @Query("DELETE FROM CachedTweet WHERE uid = :cacheKey")
     fun deleteCachedTweetsFromCache(cacheKey: MimeiId)
+
+    /**
+     * One ranked page of a saved list, in server order: rows cached at [from] (inclusive)
+     * to [to] (exclusive). Read by rank range, not row offset, so a rank with no stored row
+     * (an unavailable saved tweet, or a page being rewritten) cannot shift later pages.
+     */
+    @Query("SELECT * FROM CachedTweet WHERE uid = :cacheKey AND timestamp >= :from AND timestamp < :to ORDER BY timestamp ASC")
+    fun getCachedTweetsInRange(cacheKey: MimeiId, from: Date, to: Date): List<CachedTweet>
+
+    /** One ranked page of a saved list: rows cached at [from] (inclusive) to [to] (exclusive). */
+    @Query("DELETE FROM CachedTweet WHERE uid = :cacheKey AND timestamp >= :from AND timestamp < :to")
+    fun deleteCachedTweetsInRange(cacheKey: MimeiId, from: Date, to: Date)
 }
 
 @Database(entities = [CachedTweet::class, CachedUser::class, BlacklistEntry::class], version = 14, exportSchema = false)

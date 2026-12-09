@@ -1035,6 +1035,14 @@ class UserViewModel @AssistedInject constructor(
         // Use the most up-to-date user data (appUser) instead of potentially stale latestUser
         val currentUser = if (userId == appUser.mid) appUser else latestUser
 
+        val paintedMids = if (pageNumber > 0 && userId == appUser.mid) {
+            paintCachedSavedPage(
+                _bookmarks,
+                HproseInstance.loadCachedBookmarks(pageNumber, TW_CONST.PAGE_SIZE),
+                optimisticBookmarkStates
+            )
+        } else emptySet()
+
         val tweetsWithNulls = try {
             getUserTweetsByType(
                 currentUser,
@@ -1087,7 +1095,11 @@ class UserViewModel @AssistedInject constructor(
             // For load more (page > 0), append to the list while preserving order
             _bookmarks.update { currentBookmarks ->
                 val newTweetsMap = displayTweets.associateBy { it.mid }
-                val updatedBookmarks = currentBookmarks.map { bookmark ->
+                // The server page corrects the rows painted from cache for it: a cached
+                // row it no longer returns at these ranks is dropped.
+                val updatedBookmarks = currentBookmarks.filter {
+                    it.mid !in paintedMids || it.mid in newTweetsMap
+                }.map { bookmark ->
                     newTweetsMap[bookmark.mid] ?: bookmark
                 }
                 val finalBookmarks = (updatedBookmarks + displayTweets)
@@ -1100,6 +1112,30 @@ class UserViewModel @AssistedInject constructor(
 
         // Return the raw list from server for pagination logic
         return tweetsWithNulls
+    }
+
+    /**
+     * Paints a saved-list page after the first from cache before its server read, so pages
+     * the read-ahead (BackgroundTweetPrefetcher) stored show at once. Page 0 has its own
+     * cache hydrate when the screen opens. Returns the mids painted: the server response for
+     * the page then drops any it no longer has.
+     */
+    private fun paintCachedSavedPage(
+        list: MutableStateFlow<List<Tweet>>,
+        cached: List<Tweet>,
+        optimisticStates: Map<MimeiId, Boolean>
+    ): Set<MimeiId> {
+        var painted = emptySet<MimeiId>()
+        list.update { current ->
+            val currentIds = current.mapTo(mutableSetOf()) { it.mid }
+            val newRows = cached.filter { it.mid !in currentIds && optimisticStates[it.mid] != false }
+            painted = newRows.mapTo(mutableSetOf()) { it.mid }
+            current + newRows
+        }
+        if (cached.isNotEmpty()) {
+            Timber.tag("SavedListCache").d("Painted ${painted.size} of ${cached.size} cached saved-list rows before the server page")
+        }
+        return painted
     }
 
     suspend fun loadInitialBookmarksFromCache() {
@@ -1187,6 +1223,14 @@ class UserViewModel @AssistedInject constructor(
         // Use the most up-to-date user data (appUser) instead of potentially stale latestUser
         val currentUser = if (userId == appUser.mid) appUser else latestUser
 
+        val paintedMids = if (pageNumber > 0 && userId == appUser.mid) {
+            paintCachedSavedPage(
+                _favorites,
+                HproseInstance.loadCachedFavorites(pageNumber, TW_CONST.PAGE_SIZE),
+                optimisticFavoriteStates
+            )
+        } else emptySet()
+
         val tweetsWithNulls = try {
             getUserTweetsByType(
                 currentUser,
@@ -1238,7 +1282,11 @@ class UserViewModel @AssistedInject constructor(
             // For load more (page > 0), append to the list while preserving order
             _favorites.update { currentFavorites ->
                 val newTweetsMap = displayTweets.associateBy { it.mid }
-                val updatedFavorites = currentFavorites.map { favorite ->
+                // The server page corrects the rows painted from cache for it: a cached
+                // row it no longer returns at these ranks is dropped.
+                val updatedFavorites = currentFavorites.filter {
+                    it.mid !in paintedMids || it.mid in newTweetsMap
+                }.map { favorite ->
                     newTweetsMap[favorite.mid] ?: favorite
                 }
                 val finalFavorites = (updatedFavorites + displayTweets)

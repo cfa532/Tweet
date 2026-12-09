@@ -61,6 +61,7 @@ import us.fireshare.tweet.tweet.ScrollState
 import us.fireshare.tweet.tweet.NewTweetsBanner
 import us.fireshare.tweet.tweet.TweetItem
 import us.fireshare.tweet.tweet.TweetListView
+import us.fireshare.tweet.service.BackgroundTweetPrefetcher
 import us.fireshare.tweet.viewmodel.UserViewModel
 import us.fireshare.tweet.viewmodel.collectUserAsState
 import us.fireshare.tweet.widget.LocalVideoCoordinator
@@ -116,6 +117,12 @@ fun ProfileScreen(
         withContext(Dispatchers.IO) {
             viewModel.initLoad()
         }
+        // Read ahead of the visible list while the network is idle, so paging down the
+        // profile paints from cache instead of waiting on a page read.
+        BackgroundTweetPrefetcher.prefetchProfile(userId) { viewModel.userState.value.user }
+    }
+    DisposableEffect(userId) {
+        onDispose { BackgroundTweetPrefetcher.stopProfile(userId) }
     }
 
 

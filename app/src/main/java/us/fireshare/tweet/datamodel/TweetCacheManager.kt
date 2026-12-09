@@ -86,6 +86,8 @@ object TweetCacheManager {
     private const val MAIN_FEED_PREFIX = "main_feed_"
     private const val BOOKMARKS_PREFIX = "bookmark_list_"
     private const val FAVORITES_PREFIX = "favorite_list_"
+    /** 2000-01-01: the time of rank 0 in a saved list. See [savedListCacheTime]. */
+    private const val SAVED_LIST_ORDER_BASE_MS = 946_684_800_000L
 
     // LRU limits for in-memory caches (evict least recently used when over capacity)
     private const val MAX_MEMORY_TWEETS = 500
@@ -183,7 +185,50 @@ object TweetCacheManager {
      * @param saveAuthor False for batches whose author was already cached once; this
      * avoids turning one profile page into repeated user database writes and emissions.
      */
-    fun saveTweet(tweet: Tweet?, userId: MimeiId, saveAuthor: Boolean = true) {
+    /**
+     * Cache time that files a saved-list row at its absolute server rank. Saved lists are
+     * read one ranked page at a time ([loadSavedListCachePage]), oldest first, so rank 0
+     * gets the earliest time. The base is fixed and far in the past; saved-list rows are
+     * exempt from expiry and trimming, so the age never matters. A rank the server reports
+     * as an unavailable saved tweet has no row, which is why pages are read by rank range. Both writers of saved lists use it: the
+     * visible list (HproseInstance.getUserTweetsByType) and the read-ahead
+     * (HproseInstance.cacheSavedListPage), so their pages interleave in server order.
+     */
+    fun savedListCacheTime(page: Int, index: Int, pageSize: Int): Date =
+        Date(SAVED_LIST_ORDER_BASE_MS + page.toLong() * pageSize + index)
+
+    /** The stored rows of one ranked saved-list page, in server order. */
+    suspend fun loadSavedListCachePage(cacheKey: MimeiId, page: Int, pageSize: Int): List<CachedTweet> =
+        withContext(Dispatchers.IO) {
+            HproseInstance.dao.getCachedTweetsInRange(
+                cacheKey,
+                savedListCacheTime(page, 0, pageSize),
+                savedListCacheTime(page + 1, 0, pageSize)
+            )
+        }
+
+    /**
+     * Drop one ranked page of a saved list before a server response refills it, so rows the
+     * server no longer returns at those ranks cannot survive in cache.
+     */
+    suspend fun clearSavedListCachePage(cacheKey: MimeiId, page: Int, pageSize: Int) =
+        withContext(Dispatchers.IO) {
+            val from = savedListCacheTime(page, 0, pageSize)
+            val to = savedListCacheTime(page + 1, 0, pageSize)
+            synchronized(cacheLock) {
+                memoryCache.entries.removeAll { (_, cached) ->
+                    cached.uid == cacheKey && cached.timestamp >= from && cached.timestamp < to
+                }
+            }
+            HproseInstance.dao.deleteCachedTweetsInRange(cacheKey, from, to)
+        }
+
+    fun saveTweet(
+        tweet: Tweet?,
+        userId: MimeiId,
+        saveAuthor: Boolean = true,
+        timeCached: Date = Date()
+    ) {
         if (tweet == null) {
             Timber.w("Should not cache: $tweet")
             return
@@ -201,7 +246,7 @@ object TweetCacheManager {
                     mid = tweet.mid,
                     uid = userId,
                     originalTweet = tweet,
-                    timestamp = Date(),
+                    timestamp = timeCached,
                     tweetTimestamp = tweet.timestamp  // Store tweet's actual creation timestamp for ordering
                 )
 

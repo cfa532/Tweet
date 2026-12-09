@@ -38,6 +38,8 @@ import androidx.navigation.NavBackStackEntry
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import us.fireshare.tweet.R
+import us.fireshare.tweet.datamodel.UserContentType
+import us.fireshare.tweet.service.BackgroundTweetPrefetcher
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import us.fireshare.tweet.navigation.BottomBarState
@@ -102,6 +104,12 @@ fun UserBookmarks(
                 Timber.tag("getBookmarks").w(e, "Initial refresh failed")
             }
         }
+        // Then read ahead of the visible list while the network is idle, so paging down
+        // paints from cache instead of waiting on a page read.
+        BackgroundTweetPrefetcher.prefetchSavedList(UserContentType.BOOKMARKS)
+    }
+    DisposableEffect(Unit) {
+        onDispose { BackgroundTweetPrefetcher.stopSavedList(UserContentType.BOOKMARKS) }
     }
 
     // Only scroll to top on first-ever load (list was empty on entry).

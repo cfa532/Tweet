@@ -91,7 +91,6 @@ object ImageCacheManager {
     // Separate timeout for avatar images (smaller, should be faster)
     private const val AVATAR_READ_TIMEOUT = 15000 // 15 seconds for avatars
     private const val DIRECTIONAL_IMAGE_PRELOAD_TWEETS = 2
-    private const val OPPOSITE_STOP_IMAGE_PRELOAD_TWEETS = 1
 
     // Shared transfers live here; original-image subscribers control their lifetime.
     private val imageLoadingScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -1460,12 +1459,20 @@ object ImageCacheManager {
         schedulePauseDownload(key)
     }
 
+    /**
+     * Rows ahead in the scroll direction: promotes their disk-cached images to memory so they
+     * draw on the frame their row enters, and records the viewport's images. Never touches
+     * the network. Downloads for off-screen rows belong to [IdleMediaPreload], which waits
+     * for the list to rest and the on-screen media to finish.
+     *
+     * This replaced a fixed scroll-stop window (2 rows ahead, 1 behind) that downloaded at
+     * once, competing with the media still loading on screen.
+     */
     fun updateDirectionalImagePreloads(
         context: Context,
         visibleTweetIndexes: Set<Int>,
         direction: PreloadDirection,
-        tweets: List<Tweet>,
-        includeOppositeOnStop: Boolean = false
+        tweets: List<Tweet>
     ) {
         if (hasFullScreenImageActive()) {
             directionalPreloadImageMids.clear()
@@ -1487,24 +1494,12 @@ object ImageCacheManager {
             }
             .toSet()
 
-        val directionalTargets = collectDirectionalImageTargets(
+        val preloadIds = collectDirectionalImageMids(
             visibleTweetIndexes = visibleTweetIndexes,
             direction = direction,
             tweets = tweets,
             maxTweets = DIRECTIONAL_IMAGE_PRELOAD_TWEETS
         )
-        val oppositeTargets = if (includeOppositeOnStop) {
-            collectDirectionalImageTargets(
-                visibleTweetIndexes = visibleTweetIndexes,
-                direction = oppositeDirection(direction),
-                tweets = tweets,
-                maxTweets = OPPOSITE_STOP_IMAGE_PRELOAD_TWEETS
-            )
-        } else {
-            emptyList()
-        }
-        val preloadTargets = (directionalTargets + oppositeTargets).distinctBy { it.mid }
-        val preloadIds = preloadTargets.map { it.mid }.toSet()
 
         synchronized(visibleImageMutex) {
             viewportVisibleImageMids.clear()
@@ -1523,17 +1518,15 @@ object ImageCacheManager {
             }
             .forEach { staleMid -> cancelImageLoad(staleMid) }
 
-        preloadTargets.forEach { target ->
-            if (getMemoryCachedBitmap(target.mid) != null ||
-                imagePreloadJobs[target.mid]?.isActive == true
-            ) {
+        preloadIds.forEach { mid ->
+            if (getMemoryCachedBitmap(mid) != null || imagePreloadJobs[mid]?.isActive == true) {
                 return@forEach
             }
-            imagePreloadJobs[target.mid] = imageLoadingScope.launch {
+            imagePreloadJobs[mid] = imageLoadingScope.launch {
                 try {
-                    preloadImages(context, target.mid, target.url, target.ownerId, target.previewMid)
+                    getCachedImage(context, mid)
                 } finally {
-                    imagePreloadJobs.remove(target.mid)
+                    imagePreloadJobs.remove(mid)
                 }
             }
         }
@@ -1548,27 +1541,27 @@ object ImageCacheManager {
         imagePreloadJobs.keys.forEach { cancelImageLoad(it) }
     }
 
-    private data class DirectionalImageTarget(
-        val mid: String,
-        val url: String?,
-        val ownerId: MimeiId,
-        val previewMid: MimeiId?
-    )
+    /** Whether the feed-size image is on disk. Checks only that the file exists: nothing is decoded. */
+    fun hasDiskCachedImage(context: Context, mid: String): Boolean =
+        File(context.cacheDir, "$CACHE_DIR/$mid.jpg").exists()
 
-    private fun collectDirectionalImageTargets(
+    /** Whether an on-screen (or full-screen, or avatar) image download is queued or running. */
+    fun isOnScreenImageLoading(): Boolean = hasVisibleDownloadDemand()
+
+    private fun collectDirectionalImageMids(
         visibleTweetIndexes: Set<Int>,
         direction: PreloadDirection,
         tweets: List<Tweet>,
         maxTweets: Int
-    ): List<DirectionalImageTarget> {
+    ): Set<String> {
         if (tweets.isEmpty() || visibleTweetIndexes.isEmpty()) {
-            return emptyList()
+            return emptySet()
         }
 
         val anchor = when (direction) {
-            PreloadDirection.UP -> visibleTweetIndexes.minOrNull() ?: return emptyList()
-            PreloadDirection.DOWN -> visibleTweetIndexes.maxOrNull() ?: return emptyList()
-            PreloadDirection.NONE -> return emptyList()
+            PreloadDirection.UP -> visibleTweetIndexes.minOrNull() ?: return emptySet()
+            PreloadDirection.DOWN -> visibleTweetIndexes.maxOrNull() ?: return emptySet()
+            PreloadDirection.NONE -> return emptySet()
         }.coerceIn(0, tweets.lastIndex)
 
         val indices: Iterable<Int> = when (direction) {
@@ -1577,30 +1570,17 @@ object ImageCacheManager {
             PreloadDirection.NONE -> emptyList()
         }
 
-        val result = mutableListOf<DirectionalImageTarget>()
-        val seen = mutableSetOf<String>()
+        val result = linkedSetOf<String>()
         var tweetsVisited = 0
         for (index in indices) {
             val tweet = tweets.getOrNull(index) ?: continue
             tweetsVisited++
-            val baseUrl = tweet.author?.baseUrl?.takeIf { it.isNotBlank() }
             tweet.attachments.orEmpty()
                 .filter { it.type == MediaType.Image }
-                .forEach { attachment ->
-                    if (seen.add(attachment.mid)) {
-                        val url = HproseInstance.getMediaUrl(attachment.mid, baseUrl)
-                        result.add(DirectionalImageTarget(attachment.mid, url, tweet.authorId, attachment.previewMid))
-                    }
-                }
+                .forEach { result.add(it.mid) }
             if (tweetsVisited >= maxTweets) break
         }
         return result
-    }
-
-    private fun oppositeDirection(direction: PreloadDirection): PreloadDirection = when (direction) {
-        PreloadDirection.UP -> PreloadDirection.DOWN
-        PreloadDirection.DOWN -> PreloadDirection.UP
-        PreloadDirection.NONE -> PreloadDirection.NONE
     }
 
     private fun baseImageMid(mid: String): String = mid.removeSuffix("_original")

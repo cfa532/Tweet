@@ -1275,6 +1275,24 @@ object VideoManager {
         }
     }
 
+    /**
+     * The idle media preload's video gate ([IdleMediaPreload]): no full-screen media, video
+     * has spare bandwidth, and no coordinator primary is still starting (asked to play but
+     * not yet playing). A primary the user paused, that ended, or that failed is not
+     * downloading, so it does not hold the preload.
+     *
+     * Reads ExoPlayer state, so call it on the main thread.
+     */
+    fun canRunIdleMediaPreload(): Boolean {
+        if (currentFullScreenVideoMid != null || isImageFullScreenActive()) return false
+        if (!hasSpareBandwidth()) return false
+        return coordinatorPrimaryVideos.none { playerKey ->
+            val player = videoPlayers[playerKey] ?: return@none false
+            player.playWhenReady && !player.isPlaying &&
+                player.playerError == null && player.playbackState != Player.STATE_ENDED
+        }
+    }
+
     private fun hasForegroundPlaybackDemand(): Boolean {
         return videoPlayers.any { (videoMid, player) ->
             (hasActiveAppearanceForMedia(videoMid) ||

@@ -86,12 +86,14 @@ import us.fireshare.tweet.datamodel.TweetCacheManager
 import us.fireshare.tweet.navigation.SharedViewModel
 import us.fireshare.tweet.viewmodel.TweetListViewModel
 import us.fireshare.tweet.widget.LocalVideoCoordinator
+import us.fireshare.tweet.widget.IdleMediaPreload
 import us.fireshare.tweet.widget.ImageCacheManager
 import us.fireshare.tweet.widget.PreloadDirection
 import us.fireshare.tweet.widget.VideoManager
 import us.fireshare.tweet.widget.VideoPlaybackCoordinator
 import us.fireshare.tweet.widget.inferMediaTypeFromAttachment
 import java.util.Collections
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.math.abs
 import kotlin.math.ceil
 
@@ -335,6 +337,9 @@ fun TweetListView(
         initialFirstVisibleItemScrollOffset = initialScrollPosition.second
     )
     val coroutineScope = rememberCoroutineScope()
+    // The idle media preload pass of this list: started at each scroll stop, cancelled on
+    // scroll. Tied to this composition through coroutineScope, so leaving the list ends it.
+    val idleMediaPreloadJob = remember { AtomicReference<Job?>(null) }
     val density = LocalDensity.current.density
     val isDragging by listState.interactionSource.collectIsDraggedAsState()
     var autoLoadsThisGesture by remember(context, currentUserId) { mutableIntStateOf(0) }
@@ -833,6 +838,7 @@ fun TweetListView(
                     lastNonIdleDirection = confirmedDirection
                 }
                 if (scrollingStarted) {
+                    idleMediaPreloadJob.getAndSet(null)?.cancel()
                     VideoManager.stopAllPreloading(releasePreloadedPlayers = true)
                 }
 
@@ -857,8 +863,7 @@ fun TweetListView(
                         context = androidContext,
                         visibleTweetIndexes = visibleTweetIndexes,
                         direction = mediaPreloadDirection,
-                        tweets = visibleTweets,
-                        includeOppositeOnStop = !isScrolling
+                        tweets = visibleTweets
                     )
                     VideoManager.updateDirectionalVideoPreloads(
                         context = androidContext,
@@ -868,6 +873,21 @@ fun TweetListView(
                         startPreloading = !isScrolling,
                         feedContext = context
                     )
+                    if (!isScrolling) {
+                        // At rest: restart the idle media preload from this viewport. It
+                        // waits for on-screen media and the playing video before each file.
+                        idleMediaPreloadJob.getAndSet(
+                            IdleMediaPreload.start(
+                                scope = coroutineScope,
+                                context = androidContext,
+                                label = context,
+                                tweets = visibleTweets,
+                                visibleTweetIndexes = visibleTweetIndexes,
+                                coordinator = coordinator,
+                                isListIdle = { !listState.isScrollInProgress }
+                            )
+                        )?.cancel()
+                    }
                     lastMediaPreloadIndexes = visibleTweetIndexes
                     lastMediaPreloadDirection = mediaPreloadDirection
                     lastMediaPreloadScrolling = isScrolling

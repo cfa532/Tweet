@@ -38,6 +38,8 @@ import androidx.navigation.NavBackStackEntry
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import us.fireshare.tweet.R
+import us.fireshare.tweet.datamodel.UserContentType
+import us.fireshare.tweet.service.BackgroundTweetPrefetcher
 import us.fireshare.tweet.datamodel.Tweet
 
 import kotlinx.coroutines.delay
@@ -104,6 +106,12 @@ fun UserFavorites(
                 Timber.tag("getFavorites").w(e, "Initial refresh failed")
             }
         }
+        // Then read ahead of the visible list while the network is idle, so paging down
+        // paints from cache instead of waiting on a page read.
+        BackgroundTweetPrefetcher.prefetchSavedList(UserContentType.FAVORITES)
+    }
+    DisposableEffect(Unit) {
+        onDispose { BackgroundTweetPrefetcher.stopSavedList(UserContentType.FAVORITES) }
     }
 
     // Only scroll to top on first-ever load (list was empty on entry).

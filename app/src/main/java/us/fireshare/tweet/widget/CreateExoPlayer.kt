@@ -58,23 +58,8 @@ fun createExoPlayer(
 ): ExoPlayer {
     val reliabilityMediaId = extractMediaMidFromUrl(url)
 
-    // Create HTTP data source with extended timeouts for network congestion
-    val httpDataSourceFactory = DefaultHttpDataSource.Factory()
-        .setConnectTimeoutMs(30000) // 30 seconds connection timeout
-        .setReadTimeoutMs(30000)    // 30 seconds read timeout
-        .setAllowCrossProtocolRedirects(true)
-        .setUserAgent("TweetApp/1.0")
-
-    val upstreamFactory = DefaultDataSource.Factory(context, httpDataSourceFactory)
-    val cache = VideoManager.getCache(context)
-    val cacheDataSourceFactory = CacheDataSource.Factory()
-        .setCache(cache)
-        .setUpstreamDataSourceFactory(upstreamFactory)
-        .setCacheKeyFactory(MediaIdCacheKeyFactory()) // Use media ID as cache key
-        .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
-
     // Use DefaultMediaSourceFactory backed by CacheDataSource which handles HLS and progressive
-    val mediaSourceFactory = DefaultMediaSourceFactory(cacheDataSourceFactory)
+    val mediaSourceFactory = DefaultMediaSourceFactory(videoCacheDataSourceFactory(context))
 
     // Create ExoPlayer with enhanced software decoder fallback for MediaCodec failures
     val renderersFactory = androidx.media3.exoplayer.DefaultRenderersFactory(context).apply {
@@ -263,6 +248,27 @@ fun createExoPlayer(
     player.setMediaSource(mediaSource)
     player.prepare()
     return player
+}
+
+/**
+ * The data source every video read goes through: the node over HTTP, with the shared disk
+ * cache in front, keyed by media ID. Players and [VideoHeadPrefetch] both use it, so bytes
+ * the idle preload writes are found by the player under the same keys.
+ */
+@OptIn(UnstableApi::class)
+fun videoCacheDataSourceFactory(context: Context): CacheDataSource.Factory {
+    // Create HTTP data source with extended timeouts for network congestion
+    val httpDataSourceFactory = DefaultHttpDataSource.Factory()
+        .setConnectTimeoutMs(30000) // 30 seconds connection timeout
+        .setReadTimeoutMs(30000)    // 30 seconds read timeout
+        .setAllowCrossProtocolRedirects(true)
+        .setUserAgent("TweetApp/1.0")
+
+    return CacheDataSource.Factory()
+        .setCache(VideoManager.getCache(context))
+        .setUpstreamDataSourceFactory(DefaultDataSource.Factory(context, httpDataSourceFactory))
+        .setCacheKeyFactory(MediaIdCacheKeyFactory()) // Use media ID as cache key
+        .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
 }
 
 private fun extractMediaMidFromUrl(url: String): MimeiId? {
