@@ -1992,6 +1992,15 @@ object VideoManager {
         try {
             // Get the old player and release it completely
             val oldPlayer = videoPlayers[videoMid]
+            // The new player resumes where the old one stopped. Restarting from zero made a
+            // retry or decoder recovery look like the video jumping back to the start. Near
+            // the end it restarts, the same rule releasePlayer() saves positions with; a
+            // player released earlier left its position in savedPositions.
+            val resumePositionMs = oldPlayer?.let { player ->
+                val pos = player.currentPosition
+                val dur = player.duration
+                if (pos > 0 && !(dur > 0 && pos.toFloat() / dur > 0.9f)) pos else 0L
+            } ?: savedPositions[videoMid] ?: 0L
             oldPlayer?.let { player ->
                 try {
                     removeHlsFallbackListener(player)
@@ -2031,6 +2040,7 @@ object VideoManager {
                 forceSoftwareDecoder = true,
                 resolvedHlsUrl = resolvedHlsUrl
             )
+            if (resumePositionMs > 0) newPlayer.seekTo(resumePositionMs)
             videoPlayers[videoMid] = newPlayer
             touchPlayer(videoMid)
             // Notify Compose that VideoPreview should re-read the player for this video.
