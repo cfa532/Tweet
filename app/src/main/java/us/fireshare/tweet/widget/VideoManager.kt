@@ -1277,19 +1277,27 @@ object VideoManager {
 
     /**
      * The idle media preload's video gate ([IdleMediaPreload]): no full-screen media, video
-     * has spare bandwidth, and no coordinator primary is still starting (asked to play but
-     * not yet playing). A primary the user paused, that ended, or that failed is not
-     * downloading, so it does not hold the preload.
+     * has spare bandwidth, and foreground players have the feed's minimum buffer ahead.
+     * READY/playing alone only promises the startup buffer, not spare bandwidth. Fully
+     * buffered short clips and tails need no additional headroom.
      *
      * Reads ExoPlayer state, so call it on the main thread.
      */
     fun canRunIdleMediaPreload(): Boolean {
         if (currentFullScreenVideoMid != null || isImageFullScreenActive()) return false
         if (!hasSpareBandwidth()) return false
-        return coordinatorPrimaryVideos.none { playerKey ->
-            val player = videoPlayers[playerKey] ?: return@none false
-            player.playWhenReady && !player.isPlaying &&
-                player.playerError == null && player.playbackState != Player.STATE_ENDED
+        if (coordinatorPrimaryVideos.any { playerKey ->
+                val player = videoPlayers[playerKey] ?: return@any false
+                player.playWhenReady && !player.isPlaying &&
+                    player.playerError == null && player.playbackState != Player.STATE_ENDED
+            }) return false
+        return videoPlayers.none { (videoMid, player) ->
+            val foreground = hasActiveAppearanceForMedia(videoMid) ||
+                hasVisibleAppearanceForMedia(videoMid) || isCoordinatorRetainedVideo(videoMid)
+            val fullyBuffered = player.duration > 0 && player.bufferedPosition >= player.duration
+            foreground && player.playerError == null && player.playbackState == Player.STATE_READY &&
+                (player.playWhenReady || player.isLoading) && !fullyBuffered &&
+                player.totalBufferedDuration < FEED_MIN_BUFFER_MS
         }
     }
 

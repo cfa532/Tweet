@@ -181,14 +181,8 @@ fun TweetItem(
         }
         return
     }
-    if (tweet.author == null && !isSavedList) {
-        LaunchedEffect(tweet) {
-            Timber.tag("TweetItem").d("Tweet ${tweet.mid} has null author, removing from list")
-            onTweetUnavailable?.invoke(tweet.mid)
-        }
-        Box(modifier = Modifier.size(0.dp))
-        return
-    }
+    // Author profiles load independently of feed tweets. Keep the row while its
+    // profile loads; the content observes author cache updates reactively.
 
     // Optimize: Use remember for visibility state to reduce recomposition
     var isVisible by remember { mutableStateOf(false) }
@@ -299,7 +293,7 @@ fun TweetItem(
             )
     ) {
         when {
-            isRetweet && tweet.author != null -> {
+            isRetweet -> {
                 // Pure retweet - load original tweet
                 RetweetContent(
                     tweet = tweet,
@@ -378,6 +372,8 @@ private fun RetweetContent(
 ) {
     val navController = LocalNavController.current
     val coordinator = us.fireshare.tweet.widget.LocalVideoCoordinator.current
+    val cachedAuthor by collectCachedUserAsState(tweet.authorId)
+    val author = cachedAuthor ?: tweet.author
     Surface(
         modifier = Modifier.clickable(onClick = {
             // Navigate to detail view when tapping on non-tappable areas
@@ -462,7 +458,7 @@ private fun RetweetContent(
                 )
 
                 Column {
-                    ForwardedByLabel(tweet.authorId, tweet.author?.username)
+                    ForwardedByLabel(tweet.authorId, author?.username)
                     // The quoted/original tweet card
                     TweetItemBody(
                         originalTweetViewModel,

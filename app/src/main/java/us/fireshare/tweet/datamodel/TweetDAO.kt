@@ -11,6 +11,7 @@ import androidx.room.PrimaryKey
 import androidx.room.Query
 import androidx.room.Room
 import androidx.room.RoomDatabase
+import androidx.room.Transaction
 import androidx.room.TypeConverter
 import androidx.room.TypeConverters
 import androidx.room.migration.Migration
@@ -123,6 +124,21 @@ interface CachedTweetDao {
      * */
     @Insert(onConflict = OnConflictStrategy.REPLACE) // Use REPLACE strategy
     fun insertOrUpdateCachedTweet(cachedTweet: CachedTweet)
+
+    @Query("SELECT * FROM CachedTweet WHERE mid = :tweetId AND uid = :cacheKey")
+    fun getCachedTweetFromCache(tweetId: MimeiId, cacheKey: MimeiId): CachedTweet?
+
+    @Query("UPDATE CachedTweet SET timestamp = timestamp + 1 WHERE uid = :cacheKey AND timestamp >= :rankZero AND timestamp < :previousRank")
+    fun shiftSavedListBefore(cacheKey: MimeiId, rankZero: Date, previousRank: Date)
+
+    /** A confirmed save moves the row to rank zero, keeping later cached pages ordered. */
+    @Transaction
+    fun prependSavedTweet(row: CachedTweet) {
+        val previous = getCachedTweetFromCache(row.mid, row.uid)
+        shiftSavedListBefore(row.uid, row.timestamp, previous?.timestamp ?: Date(Long.MAX_VALUE))
+        insertOrUpdateCachedTweet(row)
+        updateCachedTweetPayload(row.mid, row.originalTweet, row.tweetTimestamp)
+    }
 
     /**
      * Get a cached tweet by tweet ID (mid).

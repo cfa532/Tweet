@@ -16,9 +16,11 @@ import timber.log.Timber
 import us.fireshare.tweet.HproseInstance
 import us.fireshare.tweet.HproseInstance.appUser
 import us.fireshare.tweet.datamodel.MimeiId
+import us.fireshare.tweet.datamodel.TW_CONST
 import us.fireshare.tweet.datamodel.User
 import us.fireshare.tweet.datamodel.UserContentType
 import us.fireshare.tweet.widget.VideoManager
+import us.fireshare.tweet.widget.ImageCacheManager
 
 /**
  * Warms a tweet list's cache while the user is on it: the main feed, a profile's tweets,
@@ -28,10 +30,10 @@ import us.fireshare.tweet.widget.VideoManager
  * them - one page at a time, and only while the network is otherwise quiet - so the
  * pages they have not reached yet are already cached when they get there.
  *
- * Cache only. It goes through HproseInstance's cache-only page reads, which decode with
- * [us.fireshare.tweet.datamodel.Tweet.decode] and write the cache without registering
- * anything in Tweet's shared instance registry, so a read-ahead page leaves nothing pinned
- * in memory and publishes nothing into a visible list.
+ * Tweet bodies go through HproseInstance's cache-only page reads without registering
+ * anything in Tweet's shared instance registry or publishing rows into a visible list.
+ * Each page's distinct authors are then warmed through the normal user cache, one at a
+ * time, so their names and avatar ids are available before their rows come on screen.
  *
  * One list is warmed at a time: the one the user most recently opened. Each list keeps its
  * own cursor for the session, so returning to a list resumes where its read-ahead stopped.
@@ -66,7 +68,7 @@ object BackgroundTweetPrefetcher {
         /** List-specific readiness, re-checked on every poll rather than once at start. */
         val isReady: () -> Boolean,
         val maxEntries: Int,
-        val fetchPage: suspend (page: Int, pageSize: Int) -> Int
+        val fetchPage: suspend (page: Int, pageSize: Int) -> HproseInstance.CachedTweetPage
     )
 
     private data class Cursor(val nextPage: Int = 0, val isExhausted: Boolean = false)
@@ -244,7 +246,15 @@ object BackgroundTweetPrefetcher {
             val page = claimNextPage(cursorKey, readAhead.maxEntries) ?: return
 
             try {
-                val rowCount = readAhead.fetchPage(page, PAGE_SIZE)
+                val cachedPage = readAhead.fetchPage(page, PAGE_SIZE)
+                // No detached fan-out: author reads share this run's cancellation and
+                // foreground/bandwidth gate. The user cache deduplicates repeated authors.
+                for (authorId in cachedPage.authorIds) {
+                    if (authorId.isBlank() || authorId == TW_CONST.GUEST_ID) continue
+                    if (!waitForQuietNetwork(readAhead)) return
+                    HproseInstance.preloadTweetAuthor(authorId)
+                }
+                val rowCount = cachedPage.rowCount
                 consecutiveFailures = 0
                 // A short page is the backend's end-of-list signal - the same rule the
                 // visible lists' pagination uses.
@@ -289,7 +299,8 @@ object BackgroundTweetPrefetcher {
             val foreground = ProcessLifecycleOwner.get().lifecycle.currentState
                 .isAtLeast(Lifecycle.State.STARTED)
             // Video is the app's real bandwidth consumer.
-            foreground && VideoManager.hasSpareBandwidth()
+            foreground && VideoManager.canRunIdleMediaPreload() &&
+                !ImageCacheManager.isOnScreenImageLoading()
         }
     }
 }

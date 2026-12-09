@@ -2932,18 +2932,23 @@ object HproseInstance {
     // lists use (getTweetFeed, getTweetsByUser, getUserTweetsByType): they decode with
     // [Tweet.decode] and write the cache without going through [Tweet.from], so no entry is
     // added to the shared instance registry. Nothing is published into a visible list and
-    // nothing survives in memory once the page is written. They also skip the per-tweet
-    // author fetches and saved-comment parent reads: a read-ahead must not fan out into
-    // more requests.
+    // no Tweet model is retained once the page is written. Author ids go back to the
+    // prefetcher, which warms their profiles sequentially between pages; these cache writes
+    // do not launch per-tweet author requests or saved-comment parent reads.
     //
     // No retry or route switching either. Nobody is waiting on these pages, so a failure is
     // simply reported and BackgroundTweetPrefetcher backs off.
     //
-    // Each returns the number of rows the server returned, nulls included. A page shorter
-    // than pageSize means the backend has no more entries.
+    // Each returns the raw row count (nulls included) and the page's distinct author ids.
+    // A page shorter than pageSize means the backend has no more entries.
+
+    data class CachedTweetPage(val rowCount: Int, val authorIds: Set<MimeiId>)
+
+    private fun readAheadAuthorIds(tweet: Tweet): List<MimeiId> =
+        listOfNotNull(tweet.authorId, tweet.quotedCommentAuthorId, tweet.originalAuthorId)
 
     /** One page of the app user's following feed (`get_tweet_feed`). */
-    suspend fun cacheMainFeedPage(pageNumber: Int, pageSize: Int): Int {
+    suspend fun cacheMainFeedPage(pageNumber: Int, pageSize: Int): CachedTweetPage {
         val params = mapOf(
             "aid" to appId,
             "ver" to "last",
@@ -2981,7 +2986,7 @@ object HproseInstance {
      * route as [getTweetsByUser] reads it, and filed as it files them: under the author,
      * the key the profile list reads.
      */
-    suspend fun cacheUserTweetsPage(user: User, pageNumber: Int, pageSize: Int): Int {
+    suspend fun cacheUserTweetsPage(user: User, pageNumber: Int, pageSize: Int): CachedTweetPage {
         val params = mapOf(
             "aid" to appId,
             "ver" to "last",
@@ -3015,12 +3020,13 @@ object HproseInstance {
         readNodeUrl: String?,
         tag: String,
         cacheKey: (Tweet) -> MimeiId?
-    ): Int {
+    ): CachedTweetPage {
         if (response?.get("success") as? Boolean != true) {
             val message = response?.get("message") as? String
             throw Exception("Server returned failure: ${message ?: "Unknown error"}")
         }
 
+        val authorIds = linkedSetOf<MimeiId>()
         // Originals are filed under their own author, as the visible lists file them, so a
         // retweet read from cache can find the tweet it embeds.
         @Suppress("UNCHECKED_CAST")
@@ -3030,6 +3036,7 @@ object HproseInstance {
                 val original = Tweet.decode(json)
                 readNodeUrl?.let { original.readNodeUrl = it }
                 TweetCacheManager.saveTweet(original, original.authorId, saveAuthor = false)
+                authorIds.addAll(readAheadAuthorIds(original))
             } catch (e: Exception) {
                 Timber.tag(tag).w("Skipping undecodable original tweet: $e")
             }
@@ -3041,13 +3048,16 @@ object HproseInstance {
                 val tweet = Tweet.decode(tweetPayload(row))
                 readNodeUrl?.let { tweet.readNodeUrl = it }
                 tweet.rowTimestamp = tweetRowTimestamp(row)
-                cacheKey(tweet)?.let { key -> TweetCacheManager.saveTweet(tweet, key, saveAuthor = false) }
+                cacheKey(tweet)?.let { key ->
+                    TweetCacheManager.saveTweet(tweet, key, saveAuthor = false)
+                    authorIds.addAll(readAheadAuthorIds(tweet))
+                }
             } catch (e: Exception) {
                 Timber.tag(tag).w("Skipping undecodable tweet: $e")
             }
         }
 
-        return tweetsData?.size ?: 0
+        return CachedTweetPage(tweetsData?.size ?: 0, authorIds)
     }
 
     /**
@@ -3060,7 +3070,7 @@ object HproseInstance {
      * skipped: it is an in-memory placeholder there and is never cached. A saved comment's
      * parent is not fetched; the visible list reads it when it reads the page from the server.
      */
-    suspend fun cacheSavedListPage(user: User, type: UserContentType, pageNumber: Int, pageSize: Int): Int {
+    suspend fun cacheSavedListPage(user: User, type: UserContentType, pageNumber: Int, pageSize: Int): CachedTweetPage {
         require(type == UserContentType.BOOKMARKS || type == UserContentType.FAVORITES) {
             "cacheSavedListPage reads bookmark and favorite lists only, not $type"
         }
@@ -3083,6 +3093,7 @@ object HproseInstance {
         // The response is authoritative for this ranked page, as in getUserTweetsByType.
         TweetCacheManager.clearSavedListCachePage(cacheKey, pageNumber, pageSize)
         val isAppUserList = user.mid == appUser.mid
+        val authorIds = linkedSetOf<MimeiId>()
         rows.forEachIndexed { index, row ->
             if (row == null || row["savedTweetUnavailable"] == true) return@forEachIndexed
             try {
@@ -3099,11 +3110,12 @@ object HproseInstance {
                     saveAuthor = false,
                     timeCached = TweetCacheManager.savedListCacheTime(pageNumber, index, pageSize)
                 )
+                authorIds.addAll(readAheadAuthorIds(tweet))
             } catch (e: Exception) {
                 Timber.tag("cacheSavedListPage").w("Skipping undecodable saved tweet: $e")
             }
         }
-        return rows.size
+        return CachedTweetPage(rows.size, authorIds)
     }
 
     private fun savedListCacheId(userId: MimeiId, type: UserContentType): MimeiId = when (type) {
@@ -5952,6 +5964,17 @@ object HproseInstance {
             if (winner != null) return winner
         }
         return null
+    }
+
+    /**
+     * Cache-first author preload. Refresh expired/incomplete profiles inside the caller's
+     * job; fetchUser's usual stale-cache path would start detached refreshes per author.
+     */
+    suspend fun preloadTweetAuthor(userId: MimeiId): User? {
+        val cached = TweetCacheManager.getCachedUser(userId)
+        if (cached?.username != null && !cached.hasExpired && !cached.baseUrl.isNullOrBlank()) return cached
+        if (isReliabilityBlacklistedUser(userId)) return cached
+        return fetchUser(userId, maxRetries = 1, forceRefresh = true)
     }
 
     /**

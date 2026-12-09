@@ -1040,12 +1040,6 @@ class UserViewModel @AssistedInject constructor(
                 optimisticBookmarkStates[tweet.mid]?.let { optimisticState ->
                     tweet.isBookmarked = optimisticState
                     tweet.bookmarkOverride = optimisticState
-                    if (!optimisticState) {
-                        TweetCacheManager.removeTweetFromCache(
-                            tweet.mid,
-                            TweetCacheManager.getBookmarksCacheId(appUser.mid)
-                        )
-                    }
                 }
             }
             .filter { optimisticBookmarkStates[it.mid] != false }
@@ -1072,10 +1066,10 @@ class UserViewModel @AssistedInject constructor(
             // For load more (page > 0), append to the list while preserving order
             _bookmarks.update { currentBookmarks ->
                 val newTweetsMap = displayTweets.associateBy { it.mid }
-                // The server page corrects the rows painted from cache for it: a cached
-                // row it no longer returns at these ranks is dropped.
-                val updatedBookmarks = currentBookmarks.filter {
-                    it.mid !in paintedMids || it.mid in newTweetsMap
+                // Remove the cache-painted page before appending its server replacement;
+                // retaining surviving cached rows would keep their stale order.
+                val updatedBookmarks = currentBookmarks.filterNot {
+                    it.mid in paintedMids
                 }.map { bookmark ->
                     newTweetsMap[bookmark.mid] ?: bookmark
                 }
@@ -1161,16 +1155,19 @@ class UserViewModel @AssistedInject constructor(
             _bookmarks.update { current ->
                 listOf(tweet) + current.filterNot { it.mid == tweet.mid }
             }
-            TweetCacheManager.saveTweet(
-                tweet,
-                TweetCacheManager.getBookmarksCacheId(appUser.mid)
-            )
         } else {
             _bookmarks.update { current -> current.filterNot { it.mid == tweet.mid } }
-            TweetCacheManager.removeTweetFromCache(
-                tweet.mid,
-                TweetCacheManager.getBookmarksCacheId(appUser.mid)
-            )
+        }
+
+        // Optimistic changes stay in the UI. A rollback leaves the cached server rank
+        // intact; only a confirmed mutation changes persistent list membership.
+        if (phase == SavedMutationUpdatePhase.CONFIRMED) {
+            val cacheKey = TweetCacheManager.getBookmarksCacheId(appUser.mid)
+            if (isBookmarked) {
+                TweetCacheManager.prependSavedTweet(tweet, cacheKey)
+            } else {
+                TweetCacheManager.removeTweetFromCache(tweet.mid, cacheKey)
+            }
         }
 
         setUserState(appUser)
@@ -1227,12 +1224,6 @@ class UserViewModel @AssistedInject constructor(
                 optimisticFavoriteStates[tweet.mid]?.let { optimisticState ->
                     tweet.isFavorite = optimisticState
                     tweet.favoriteOverride = optimisticState
-                    if (!optimisticState) {
-                        TweetCacheManager.removeTweetFromCache(
-                            tweet.mid,
-                            TweetCacheManager.getFavoritesCacheId(appUser.mid)
-                        )
-                    }
                 }
             }
             .filter { optimisticFavoriteStates[it.mid] != false }
@@ -1259,10 +1250,10 @@ class UserViewModel @AssistedInject constructor(
             // For load more (page > 0), append to the list while preserving order
             _favorites.update { currentFavorites ->
                 val newTweetsMap = displayTweets.associateBy { it.mid }
-                // The server page corrects the rows painted from cache for it: a cached
-                // row it no longer returns at these ranks is dropped.
-                val updatedFavorites = currentFavorites.filter {
-                    it.mid !in paintedMids || it.mid in newTweetsMap
+                // Remove the cache-painted page before appending its server replacement;
+                // retaining surviving cached rows would keep their stale order.
+                val updatedFavorites = currentFavorites.filterNot {
+                    it.mid in paintedMids
                 }.map { favorite ->
                     newTweetsMap[favorite.mid] ?: favorite
                 }
@@ -1324,16 +1315,19 @@ class UserViewModel @AssistedInject constructor(
             _favorites.update { current ->
                 listOf(tweet) + current.filterNot { it.mid == tweet.mid }
             }
-            TweetCacheManager.saveTweet(
-                tweet,
-                TweetCacheManager.getFavoritesCacheId(appUser.mid)
-            )
         } else {
             _favorites.update { current -> current.filterNot { it.mid == tweet.mid } }
-            TweetCacheManager.removeTweetFromCache(
-                tweet.mid,
-                TweetCacheManager.getFavoritesCacheId(appUser.mid)
-            )
+        }
+
+        // Optimistic changes stay in the UI. A rollback leaves the cached server rank
+        // intact; only a confirmed mutation changes persistent list membership.
+        if (phase == SavedMutationUpdatePhase.CONFIRMED) {
+            val cacheKey = TweetCacheManager.getFavoritesCacheId(appUser.mid)
+            if (isFavorite) {
+                TweetCacheManager.prependSavedTweet(tweet, cacheKey)
+            } else {
+                TweetCacheManager.removeTweetFromCache(tweet.mid, cacheKey)
+            }
         }
 
         setUserState(appUser)

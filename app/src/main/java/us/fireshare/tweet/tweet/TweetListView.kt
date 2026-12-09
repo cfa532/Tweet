@@ -340,6 +340,8 @@ fun TweetListView(
     // The idle media preload pass of this list: started at each scroll stop, cancelled on
     // scroll. Tied to this composition through coroutineScope, so leaving the list ends it.
     val idleMediaPreloadJob = remember { AtomicReference<Job?>(null) }
+    // Page/count updates restart the scroll observer; keep the user's last direction.
+    var lastNonIdleDirection by remember(context, currentUserId) { mutableStateOf(ScrollDirection.DOWN) }
     val density = LocalDensity.current.density
     val isDragging by listState.interactionSource.collectIsDraggedAsState()
     var autoLoadsThisGesture by remember(context, currentUserId) { mutableIntStateOf(0) }
@@ -731,7 +733,6 @@ fun TweetListView(
         var previousScrollOffset = listState.firstVisibleItemScrollOffset
         var lastSaveTime = 0L
         var lastDirection = ScrollDirection.NONE
-        var lastNonIdleDirection = ScrollDirection.DOWN
         var lastScrollingState = false
         // Direction stability tracking to prevent flickering
         var pendingDirection = ScrollDirection.NONE
@@ -883,6 +884,7 @@ fun TweetListView(
                                 label = context,
                                 tweets = visibleTweets,
                                 visibleTweetIndexes = visibleTweetIndexes,
+                                direction = mediaPreloadDirection,
                                 coordinator = coordinator,
                                 isListIdle = { !listState.isScrollInProgress }
                             )

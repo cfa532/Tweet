@@ -8,6 +8,7 @@ import androidx.compose.runtime.remember
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
@@ -106,6 +107,8 @@ object TweetCacheManager {
     // In-memory cache for frequently accessed tweets (LRU by access order)
     private val memoryCache = LinkedHashMap<String, CachedTweet>(32, 0.75f, true)
     private val cacheLock = Any()
+    // Rank shifts must reach disk in the same order as confirmed UI mutations.
+    private val savedListMutationScope = CoroutineScope(SupervisorJob() + Dispatchers.IO.limitedParallelism(1))
     private val deletedTweetIds = mutableSetOf<MimeiId>()
 
     // In-memory cache for users (LRU by access order)
@@ -181,11 +184,6 @@ object TweetCacheManager {
     }
     
     /**
-     * Save or update a tweet in cache
-     * @param saveAuthor False for batches whose author was already cached once; this
-     * avoids turning one profile page into repeated user database writes and emissions.
-     */
-    /**
      * Cache time that files a saved-list row at its absolute server rank. Saved lists are
      * read one ranked page at a time ([loadSavedListCachePage]), oldest first, so rank 0
      * gets the earliest time. The base is fixed and far in the past; saved-list rows are
@@ -223,6 +221,43 @@ object TweetCacheManager {
             HproseInstance.dao.deleteCachedTweetsInRange(cacheKey, from, to)
         }
 
+    /** Persist a confirmed bookmark/favorite addition using the same ranks as server pages. */
+    fun prependSavedTweet(tweet: Tweet, cacheKey: MimeiId) {
+        if (isTweetDeleted(tweet.mid)) return
+        val cached = CachedTweet(
+            mid = tweet.mid,
+            uid = cacheKey,
+            originalTweet = tweet,
+            timestamp = savedListCacheTime(0, 0, TW_CONST.PAGE_SIZE),
+            tweetTimestamp = tweet.timestamp
+        )
+        synchronized(cacheLock) {
+            if (isBlockedByDeletionLocked(tweet)) return
+            // Invalidate the old membership positions before queuing the rank shift.
+            // Publish memory changes in caller order, just like removals below.
+            memoryCache.entries.removeAll { it.value.uid == cacheKey }
+            memoryCache.entries.forEach { entry ->
+                if (entry.value.mid == tweet.mid) {
+                    entry.setValue(entry.value.copy(originalTweet = tweet, tweetTimestamp = tweet.timestamp))
+                }
+            }
+            memoryCache[tweetMemoryKey(tweet.mid, cacheKey)] = cached
+            evictTweetLruIfNeeded()
+        }
+        savedListMutationScope.launch {
+            try {
+                if (isTweetDeleted(tweet.mid)) return@launch
+                HproseInstance.dao.prependSavedTweet(cached)
+            } catch (e: Exception) {
+                Timber.tag("TweetCacheManager").e(e, "Failed to prepend ${tweet.mid} to $cacheKey")
+            }
+        }
+    }
+
+    /**
+     * Save or update a tweet in cache.
+     * @param saveAuthor False for batches whose author was already cached once.
+     */
     fun saveTweet(
         tweet: Tweet?,
         userId: MimeiId,
@@ -395,7 +430,12 @@ object TweetCacheManager {
         synchronized(cacheLock) {
             memoryCache.remove(tweetMemoryKey(tweetId, cacheKey))
         }
-        CoroutineScope(Dispatchers.IO).launch {
+        val scope = if (cacheKey.startsWith(BOOKMARKS_PREFIX) || cacheKey.startsWith(FAVORITES_PREFIX)) {
+            savedListMutationScope
+        } else {
+            CoroutineScope(Dispatchers.IO)
+        }
+        scope.launch {
             try {
                 HproseInstance.dao.deleteCachedTweetFromCache(tweetId, cacheKey)
             } catch (e: Exception) {

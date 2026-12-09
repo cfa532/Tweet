@@ -22,6 +22,7 @@ import us.fireshare.tweet.datamodel.MediaType
 import us.fireshare.tweet.datamodel.MimeiId
 
 private const val FEED_MAX_VIDEO_DIMENSION = 2560
+internal const val FEED_MIN_BUFFER_MS = 8_000
 
 /**
  * Creates an ExoPlayer instance with type-specific video handling:
@@ -48,7 +49,7 @@ fun createExoPlayer(
     mediaType: MediaType? = null,
     forceSoftwareDecoder: Boolean = false,
     resolvedHlsUrl: String? = null,
-    minBufferMs: Int = 8_000,
+    minBufferMs: Int = FEED_MIN_BUFFER_MS,
     maxBufferMs: Int = 12_000,
     bufferForPlaybackMs: Int = 3_000,
     bufferForPlaybackAfterRebufferMs: Int = 3_000,

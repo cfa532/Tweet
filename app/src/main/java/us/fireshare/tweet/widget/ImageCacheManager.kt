@@ -608,12 +608,15 @@ object ImageCacheManager {
         mid: MimeiId,
         url: String?,
         ownerId: MimeiId?,
-        isVisible: Boolean
+        isVisible: Boolean,
+        allowRouteLookup: Boolean = isVisible
     ): String? {
         while (true) {
-            val routes = if (isVisible) foregroundImageRoutes.first { it != null } else foregroundImageRoutes.value
+            // An idle lookup needs the same completed foreground-entry route check as
+            // a visible download; otherwise the preload silently misses this pass.
+            val routes = if (isVisible || allowRouteLookup) foregroundImageRoutes.first { it != null } else foregroundImageRoutes.value
             if (routes == null || !HproseInstance.isOnline.value) return null
-            val resolvedUrl = routes.imageUrl(mid, url, ownerId, allowLookup = isVisible)
+            val resolvedUrl = routes.imageUrl(mid, url, ownerId, allowLookup = allowRouteLookup)
             if (foregroundImageRoutes.value === routes) return resolvedUrl
         }
     }
@@ -629,7 +632,9 @@ object ImageCacheManager {
         isVisible: Boolean = true,
         isAvatar: Boolean = false,
         ownerId: MimeiId? = null,
-        previewMid: MimeiId? = null
+        previewMid: MimeiId? = null,
+        // Gated idle preloads may verify an unseen author's route without becoming visible work.
+        allowRouteLookup: Boolean = isVisible
     ): Bitmap? =
         withContext(Dispatchers.IO) {
             getCachedImage(context, mid)?.let { return@withContext it }
@@ -642,7 +647,7 @@ object ImageCacheManager {
                 Timber.tag("ImageCacheManager").d("Skip blacklisted media image: $mid")
                 return@withContext null
             }
-            val verifiedUrl = resolveDownloadUrl(fetchMid, fetchUrl, ownerId, isVisible) ?: return@withContext null
+            val verifiedUrl = resolveDownloadUrl(fetchMid, fetchUrl, ownerId, isVisible, allowRouteLookup) ?: return@withContext null
 
             waitForFullScreenImageTurn(mid)
 
@@ -677,7 +682,7 @@ object ImageCacheManager {
 
                 var attempt = 0
                 while (attempt < MAX_RETRY_ATTEMPTS) {
-                    val attemptUrl = resolveDownloadUrl(fetchMid, fetchUrl, ownerId, isVisible) ?: return@withContext null
+                    val attemptUrl = resolveDownloadUrl(fetchMid, fetchUrl, ownerId, isVisible, allowRouteLookup) ?: return@withContext null
                     attempt++
                     try {
                         val bitmap = performDownload(attemptUrl, mid, context, isAvatar)
