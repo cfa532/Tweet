@@ -80,8 +80,8 @@ val LocalVideoCoordinator = compositionLocalOf<VideoPlaybackCoordinator> { Video
  * 1. Tracks visible videos in the feed (loadable, playable, and continue-playing sets)
  * 2. Manages playback state for videos
  * 3. Coordinates video playback via notifications/events
- * 4. Starts videos at 50% visible and stops the current video below 50% visible (same
- *    threshold for both — see KEEP_PLAYING_VISIBILITY_THRESHOLD)
+ * 4. Confirms new candidates at 50% visibility for 200ms and retains the primary down to 40%,
+ *    regardless of whether the list is scrolling
  * 5. Selects primary video based on scroll direction (topmost when scrolling down, bottommost when scrolling up)
  */
 class VideoPlaybackCoordinator(
@@ -92,32 +92,13 @@ class VideoPlaybackCoordinator(
         /** Singleton instance for the main feed, similar to iOS VideoPlaybackCoordinator.shared */
         val shared = VideoPlaybackCoordinator(syncWithFullScreenPlayer = true)
 
-        /**
-         * Not private: VideoPreview's onGloballyPositioned callback references this directly
-         * so its immediate-report-vs-throttle decision uses the same breakpoint as the
-         * coordinator, instead of a separately hardcoded literal that can drift out of sync
-         * (see VideoPreview.kt history — it had its own hardcoded 0.5f/0.7f pair here that
-         * never got updated when KEEP_PLAYING_VISIBILITY_THRESHOLD below was unified to 0.5f).
-         */
+        // VideoPreview reports crossings of both thresholds without throttling them.
         internal const val VISIBILITY_THRESHOLD = 0.5f
-        /**
-         * Matches iOS FeedPlaybackTuning.videoContinueVisibilityRatio, which is deliberately
-         * kept equal to the start threshold: "A higher continuation threshold causes
-         * startup/layout samples around 50-70% visible to start, stop, then restart the same
-         * onscreen video." This used to be 0.7f here, independently of VISIBILITY_THRESHOLD,
-         * which reintroduced exactly that thrash on Android.
-         */
-        private const val KEEP_PLAYING_VISIBILITY_THRESHOLD = VISIBILITY_THRESHOLD
+        internal const val KEEP_PLAYING_VISIBILITY_THRESHOLD = 0.4f
+        private const val PRIMARY_SELECTION_DELAY_MS = 200L
         private const val VISIBILITY_UPDATE_DEBOUNCE_MS = 150L
         private const val FOREGROUND_RECONCILE_DELAY_MS = 120L
         private const val VISIBILITY_LOSS_STOP_GRACE_MS = 300L
-        /**
-         * Matches iOS primarySelectionActiveDragDelay. Confirmation window used when a
-         * primary candidate is identified while the user is still actively scrolling,
-         * rather than after the scroll fully stops — see
-         * [identifyPrimaryVideoDuringActiveScroll].
-         */
-        private const val ACTIVE_SCROLL_PRIMARY_SELECTION_DELAY_MS = 500L
     }
 
     // Single reusable coroutine scope to avoid allocating a new CoroutineScope on every event
@@ -138,12 +119,10 @@ class VideoPlaybackCoordinator(
     private var visibleTweetIds = emptySet<String>()
     // Videos that have finished playing — excluded from auto-play selection
     private val finishedVideoIds = mutableSetOf<String>()
-    // Current primary excluded after it drops below the continue threshold.
-    // This prevents a 50%-visible outgoing video from immediately reselecting itself.
-    private var primaryBelowContinueIdentifier: String? = null
     private var userRequestedPrimaryIdentifier: String? = null
 
     private fun setPrimaryVideoId(identifier: String?) {
+        if (identifier != null) cancelPendingPrimarySelection()
         val previous = primaryVideoId
         if (previous == identifier) return
 
@@ -264,7 +243,6 @@ class VideoPlaybackCoordinator(
      */
     fun buildVideoList(tweets: List<Tweet>, pinnedTweets: List<Tweet> = emptyList()) {
         currentTweets = pinnedTweets + tweets
-        primaryBelowContinueIdentifier = null
 
         val videos = mutableListOf<VideoPlaybackInfo>()
 
@@ -384,33 +362,9 @@ class VideoPlaybackCoordinator(
 
     fun updateScrollActivity(isScrolling: Boolean) {
         if (isScrollInProgress == isScrolling) return
-
         isScrollInProgress = isScrolling
-        if (isScrolling) {
-            playbackDebounceJob?.cancel()
-            playbackDebounceJob = null
-            playbackDebounceCandidateId = null
-            primaryVideoId?.let { cancelPendingVisibilityLossStop(it) }
-            updateManagerRetainedVideos()
-            MediaLog.d {
-                "VideoPlaybackCoordinator[$managerPlaybackOwnerKey]: Scroll started; preserving primary=$primaryVideoId"
-            }
-            return
-        }
-
-        // Superseded by the immediate reconciliation below (reconcilePlaybackForCurrentVisibility
-        // starts a primary right away once the scroll is no longer in progress), so any pending
-        // active-scroll confirmation timer for a candidate would otherwise fire redundantly later.
-        playbackDebounceJob?.cancel()
-        playbackDebounceJob = null
-        playbackDebounceCandidateId = null
-
-        MediaLog.d {
-            "VideoPlaybackCoordinator[$managerPlaybackOwnerKey]: Scroll stopped; reconciling primary=$primaryVideoId"
-        }
-        refreshViewportVisibilityFromGeometry()
-        rebuildVisibilitySetsFromRatios()
-        reconcilePlaybackForCurrentVisibility(reassertRetainedPrimary = true)
+        // Refresh final geometry without resetting candidate confirmation or reissuing play.
+        if (!isScrolling) refreshViewportVisibilityFromGeometry()
     }
 
     /**
@@ -498,9 +452,11 @@ class VideoPlaybackCoordinator(
     }
 
     private fun scheduleGeometryReconcile() {
-        geometryReconcileJob?.cancel()
+        // Coalesce one frame of reports; continuous scrolling must not postpone the pass.
+        if (geometryReconcileJob?.isActive == true) return
         geometryReconcileJob = scope.launch {
             delay(16L)
+            geometryReconcileJob = null
             refreshViewportVisibilityFromGeometry()
         }
     }
@@ -515,11 +471,6 @@ class VideoPlaybackCoordinator(
         videoVisibilityMap[identifier] = visibilityRatio
         if (visibilityRatio > 0f) {
             cancelPendingVisibilityLossStop(identifier)
-        }
-        if (identifier == primaryBelowContinueIdentifier &&
-            (visibilityRatio >= KEEP_PLAYING_VISIBILITY_THRESHOLD || visibilityRatio < VISIBILITY_THRESHOLD)
-        ) {
-            primaryBelowContinueIdentifier = null
         }
 
         val crossedLoadThreshold = (previousRatio > 0f) != (visibilityRatio > 0f)
@@ -574,15 +525,10 @@ class VideoPlaybackCoordinator(
         continuePlaybackVideoIds = nextContinue
         playableVideoIds = nextPlayable
         visibleTweetIds = visibleTweetIdentifiers
-        refreshPrimaryBelowContinueExclusion(nextContinue, nextPlayable)
         nextLoadVisible.forEach { cancelPendingVisibilityLossStop(it) }
 
         (previousLoadVisible - nextLoadVisible).forEach { identifier ->
-            if (isScrollInProgress && identifier == primaryVideoId) {
-                cancelPendingVisibilityLossStop(identifier)
-            } else {
-                scheduleStopAfterVisibilityLoss(identifier)
-            }
+            scheduleStopAfterVisibilityLoss(identifier)
         }
         updateManagerRetainedVideos()
 
@@ -591,66 +537,37 @@ class VideoPlaybackCoordinator(
             .toMutableList()
 
         reconcilePlaybackForCurrentVisibility()
-        identifyPrimaryVideoDuringActiveScroll()
     }
 
-    /**
-     * Identify a primary candidate as soon as it crosses the visibility threshold during
-     * active scrolling, instead of waiting for the scroll to fully stop. Matches iOS
-     * identifyPrimaryVideoDuringActiveScroll(): identification happens immediately here, but
-     * actually starting playback is withheld behind ACTIVE_SCROLL_PRIMARY_SELECTION_DELAY_MS,
-     * committed only if the same candidate still qualifies once the delay elapses. A fast
-     * scroll that keeps crossing new thresholds just keeps resetting the timer for whichever
-     * candidate is current, rather than starting/stopping on every momentary crossing.
-     *
-     * Never preempts a healthy playing primary (requires primaryVideoId == null), so other
-     * videos are never demoted to non-primary just because a new candidate appeared while
-     * scrolling — they're only demoted once this candidate is confirmed and actually starts.
-     */
-    private fun identifyPrimaryVideoDuringActiveScroll() {
-        if (!isScrollInProgress || isPaused || !isFeedVisible) return
+    private fun cancelPendingPrimarySelection() {
+        playbackDebounceJob?.cancel()
+        playbackDebounceJob = null
+        playbackDebounceCandidateId = null
+    }
 
-        // reconcilePlaybackForCurrentVisibility — the only thing that would normally notice
-        // the current primary scrolling off-screen and clear primaryVideoId — is entirely
-        // skipped for the whole gesture while isScrollInProgress is true (`if
-        // (isScrollInProgress) return` at its top). But once the primary is genuinely gone
-        // (not just below the continue threshold — fully outside playableVideoIds, so it
-        // can't come back this gesture), leaving primaryVideoId pointed at a now-invisible
-        // video blocks this function's own `primaryVideoId == null` precondition below for
-        // the rest of the scroll — the exact bug this function exists to avoid. Demote it
-        // here so a new candidate can still be identified and confirmed before the scroll
-        // stops.
-        primaryVideoId?.let { primaryId ->
-            if (primaryId !in playableVideoIds) {
-                stopPrimaryVideo(primaryId)
-                setPrimaryVideoId(null)
-            }
-        }
-
-        if (primaryVideoId != null || visibleVideos.isEmpty()) return
-
-        val candidate = identifyPrimaryVideo() ?: return
-
-        // Don't reset an already-running confirmation timer for the same candidate — this
-        // runs on every viewport visibility update during a drag, even when the candidate
-        // hasn't changed. Resetting every call would mean the timer never fires until motion
-        // stops completely, defeating the point of identifying a primary mid-scroll.
-        if (playbackDebounceJob != null && playbackDebounceCandidateId == candidate.identifier) {
+    /** Confirm the same candidate for 200ms in every scroll state. */
+    private fun schedulePrimaryVideoPlayback() {
+        if (isPaused || !isFeedVisible || VideoManager.isImageFullScreenActive() || primaryVideoId != null) {
+            cancelPendingPrimarySelection()
             return
         }
+        val candidate = identifyPrimaryVideo() ?: run {
+            cancelPendingPrimarySelection()
+            return
+        }
+        if (playbackDebounceJob != null && playbackDebounceCandidateId == candidate.identifier) return
 
-        playbackDebounceJob?.cancel()
+        cancelPendingPrimarySelection()
         playbackDebounceCandidateId = candidate.identifier
         playbackDebounceJob = scope.launch {
-            delay(ACTIVE_SCROLL_PRIMARY_SELECTION_DELAY_MS)
+            delay(PRIMARY_SELECTION_DELAY_MS)
             playbackDebounceJob = null
             playbackDebounceCandidateId = null
-
-            if (isPaused || !isFeedVisible || primaryVideoId != null) return@launch
-            val confirmed = identifyPrimaryVideo() ?: return@launch
-            if (confirmed.identifier != candidate.identifier) return@launch
-
-            startPrimaryVideoPlayback(expectedIdentifier = confirmed.identifier)
+            if (isPaused || !isFeedVisible || VideoManager.isImageFullScreenActive() || primaryVideoId != null) {
+                return@launch
+            }
+            if (identifyPrimaryVideo()?.identifier != candidate.identifier) return@launch
+            startPrimaryVideoPlayback(expectedIdentifier = candidate.identifier)
         }
     }
 
@@ -694,69 +611,30 @@ class VideoPlaybackCoordinator(
         )
     }
 
-    private fun refreshPrimaryBelowContinueExclusion(
-        continueIdentifiers: Set<String>,
-        playableIdentifiers: Set<String>
-    ) {
-        val excluded = primaryBelowContinueIdentifier ?: return
-        if (excluded in continueIdentifiers || excluded !in playableIdentifiers) {
-            primaryBelowContinueIdentifier = null
-        }
-    }
-
-    private fun reconcilePlaybackForCurrentVisibility(
-        replayCurrentPrimary: Boolean = false,
-        reassertRetainedPrimary: Boolean = false
-    ) {
-        if (isPaused || !isFeedVisible) return
-        if (VideoManager.isImageFullScreenActive()) return
-        if (isScrollInProgress) {
+    private fun reconcilePlaybackForCurrentVisibility(replayCurrentPrimary: Boolean = false) {
+        if (isPaused || !isFeedVisible || VideoManager.isImageFullScreenActive()) {
+            cancelPendingPrimarySelection()
             return
         }
+        if (replayCurrentPrimary && resumePendingPrimaryIfPossible(requireContinueVisible = true)) return
 
-        if (replayCurrentPrimary && resumePendingPrimaryIfPossible(requirePlayable = true)) {
-            return
-        }
-
-        if (visibleVideos.isEmpty()) {
-            if (pendingVisibilityLossStopJobs.isNotEmpty()) {
-                return
-            }
-            stopAllVideosIfLayoutIsStable()
-            return
-        }
-
+        // Retain a continuing primary before considering the 50%-visible candidate list:
+        // the primary may be the only visible video and already be below the start threshold.
         primaryVideoId?.let { primaryId ->
             if (primaryId in continuePlaybackVideoIds || isProtectedUserRequestedPrimary(primaryId)) {
-                if ((replayCurrentPrimary || reassertRetainedPrimary) && primaryId in playableVideoIds) {
-                    emitPlayForPrimary(videoMetaMap[primaryId] ?: return@let)
-                }
+                if (replayCurrentPrimary) emitPlayForPrimary(videoMetaMap[primaryId] ?: return@let)
                 return
             }
-
-            if (replayCurrentPrimary && primaryId in playableVideoIds) {
-                if (primaryBelowContinueIdentifier == primaryId) {
-                    primaryBelowContinueIdentifier = null
-                }
-                emitPlayForPrimary(videoMetaMap[primaryId] ?: return@let)
-                return
-            }
-
-            val primaryVisibility = videoVisibilityMap[primaryId] ?: 0f
             stopPrimaryVideo(primaryId)
-            if (primaryId in playableVideoIds || primaryVisibility >= VISIBILITY_THRESHOLD) {
-                primaryBelowContinueIdentifier = primaryId
-            }
             setPrimaryVideoId(null)
         }
 
-        if (primaryVideoId == null && visibleVideos.isNotEmpty()) {
-            if (replayCurrentPrimary) {
-                startPrimaryVideoPlayback(playDelayMs = 0L)
-            } else {
-                startPrimaryVideoPlayback(playDelayMs = 0L)
-            }
+        if (visibleVideos.isEmpty()) {
+            cancelPendingPrimarySelection()
+            if (pendingVisibilityLossStopJobs.isEmpty()) stopAllVideosIfLayoutIsStable()
+            return
         }
+        schedulePrimaryVideoPlayback()
     }
 
     private fun stopAllVideosIfLayoutIsStable() {
@@ -779,28 +657,10 @@ class VideoPlaybackCoordinator(
         stopAllVideos()
     }
 
-    /**
-     * Matches iOS identifyPrimaryVideo(): iterate candidates ordered by scroll direction
-     * (topmost-first when scrolling down, bottommost-first when scrolling up), skipping
-     * finished videos outright. A video excluded only because it's the just-demoted
-     * primaryBelowContinueIdentifier is remembered as a fallback rather than dropped — if
-     * layout churn temporarily excluded the previous primary but it's visible enough again
-     * and nothing else qualifies, re-select it instead of going idle.
-     */
+    /** Select in feed/scroll order, without reconsidering completed videos. */
     private fun identifyPrimaryVideo(): VideoPlaybackInfo? {
         val orderedVideos = if (scrollDirection) visibleVideos else visibleVideos.asReversed()
-
-        var belowContinueFallback: VideoPlaybackInfo? = null
-        for (video in orderedVideos) {
-            if (video.identifier in finishedVideoIds) continue
-            if (video.identifier == primaryBelowContinueIdentifier) {
-                if (belowContinueFallback == null) belowContinueFallback = video
-                continue
-            }
-            return video
-        }
-
-        return belowContinueFallback
+        return orderedVideos.firstOrNull { it.identifier !in finishedVideoIds }
     }
 
     private fun List<VideoPlaybackInfo>.sortedByFeedPosition(): List<VideoPlaybackInfo> {
@@ -850,18 +710,8 @@ class VideoPlaybackCoordinator(
                 }
                 return@launch
             }
-            if (isScrollInProgress && identifier == primaryVideoId) {
-                updateManagerRetainedVideos()
-                MediaLog.d {
-                    "VideoPlaybackCoordinator: Preserved primary ${info.videoMid} during active scroll"
-                }
-                return@launch
-            }
 
             finishedVideoIds.remove(identifier)
-            if (identifier == primaryBelowContinueIdentifier) {
-                primaryBelowContinueIdentifier = null
-            }
             if (identifier == primaryVideoId) {
                 setPrimaryVideoId(null)
             }
@@ -904,8 +754,8 @@ class VideoPlaybackCoordinator(
         return protected
     }
 
-    private fun startPrimaryVideoPlayback(expectedIdentifier: String? = null, playDelayMs: Long = 0L) {
-        if (isPaused) return
+    private fun startPrimaryVideoPlayback(expectedIdentifier: String? = null) {
+        if (isPaused || !isFeedVisible || VideoManager.isImageFullScreenActive()) return
         if (visibleVideos.isEmpty()) {
             return
         }
@@ -936,11 +786,7 @@ class VideoPlaybackCoordinator(
                 }
             }
 
-            if (playDelayMs > 0L) {
-                delay(playDelayMs)
-            }
-
-            if (primaryVideoId != primary.identifier ||
+            if (isPaused || !isFeedVisible || primaryVideoId != primary.identifier ||
                 primary.identifier !in playableVideoIds ||
                 (videoVisibilityMap[primary.identifier] ?: 0f) < VISIBILITY_THRESHOLD
             ) {
@@ -1048,7 +894,6 @@ class VideoPlaybackCoordinator(
         clearPendingVisibilityLossStops()
         setPrimaryVideoId(null)
         pendingResumePrimaryId = null
-        primaryBelowContinueIdentifier = null
         userRequestedPrimaryIdentifier = null
         VideoManager.clearCoordinatorRetainedVideos(managerPlaybackOwnerKey)
         scope.launch {
@@ -1097,7 +942,7 @@ class VideoPlaybackCoordinator(
         }
     }
 
-    private fun resumePendingPrimaryIfPossible(requirePlayable: Boolean = false): Boolean {
+    private fun resumePendingPrimaryIfPossible(requireContinueVisible: Boolean = false): Boolean {
         if (VideoManager.isImageFullScreenActive()) {
             MediaLog.d("VideoLoading") {
                 "Coordinator[$managerPlaybackOwnerKey] resume skipped because image fullscreen is active"
@@ -1119,9 +964,9 @@ class VideoPlaybackCoordinator(
             }
             return false
         }
-        if (requirePlayable &&
-            resumeId !in playableVideoIds &&
-            (videoVisibilityMap[resumeId] ?: 0f) < VISIBILITY_THRESHOLD
+        if (requireContinueVisible &&
+            resumeId !in continuePlaybackVideoIds &&
+            (videoVisibilityMap[resumeId] ?: 0f) < KEEP_PLAYING_VISIBILITY_THRESHOLD
         ) {
             MediaLog.d("VideoLoading") {
                 "Coordinator[$managerPlaybackOwnerKey] resume skipped non-playable resumeId=$resumeId " +
@@ -1131,7 +976,6 @@ class VideoPlaybackCoordinator(
         }
 
         pendingResumePrimaryId = null
-        primaryBelowContinueIdentifier = null
         setPrimaryVideoId(resumeId)
         emitPlayForPrimary(info)
         MediaLog.d {
@@ -1176,7 +1020,6 @@ class VideoPlaybackCoordinator(
         videoVisibilityMap.clear()
         videoGeometryMap.clear()
         finishedVideoIds.clear()
-        primaryBelowContinueIdentifier = null
         userRequestedPrimaryIdentifier = null
         loadVisibleVideoIds = emptySet()
         continuePlaybackVideoIds = emptySet()

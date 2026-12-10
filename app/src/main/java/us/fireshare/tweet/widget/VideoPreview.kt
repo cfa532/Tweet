@@ -662,14 +662,13 @@ fun VideoPreview(
                 } else 0f
                 val previousVisibilityRatio = state.lastVisibilityRatio
                 val newVisibility = measuredVisibilityRatio > 0f
-                // Matches VideoPlaybackCoordinator.VISIBILITY_THRESHOLD (start == continue
-                // threshold, both 0.5f) — this used to be a separately hardcoded 0.5f/0.7f
-                // pair that drifted out of sync when the coordinator's thresholds were
-                // unified, silently throttling geometry reports around a boundary the
-                // coordinator no longer used.
+                // Report both hysteresis boundaries immediately; throttling the 40%
+                // crossing would leave an outgoing primary playing past its stop threshold.
                 val crossedVisibilityThreshold =
                     (previousVisibilityRatio >= VideoPlaybackCoordinator.VISIBILITY_THRESHOLD) !=
-                        (measuredVisibilityRatio >= VideoPlaybackCoordinator.VISIBILITY_THRESHOLD)
+                        (measuredVisibilityRatio >= VideoPlaybackCoordinator.VISIBILITY_THRESHOLD) ||
+                    (previousVisibilityRatio >= VideoPlaybackCoordinator.KEEP_PLAYING_VISIBILITY_THRESHOLD) !=
+                        (measuredVisibilityRatio >= VideoPlaybackCoordinator.KEEP_PLAYING_VISIBILITY_THRESHOLD)
                 val shouldReportImmediately =
                     !state.hasLastGeometry ||
                         state.isVideoVisible != newVisibility ||
