@@ -21,6 +21,8 @@ class LocalHLSConverter(private val context: Context) {
     companion object {
         private const val TAG = "LocalHLSConverter"
         private const val HLS_SEGMENT_DURATION = 10 // 10 seconds per segment
+        // One-variant master ffmpeg writes beside each variant playlist, naming its codecs.
+        private const val CODECS_PROBE_PLAYLIST = "codecs.m3u8"
         // 0 = keep all segments for VOD playlists; we don't want sliding-window/live behavior here.
         private const val HLS_PLAYLIST_SIZE = 0
         private const val HLS_KEYFRAME_INTERVAL = 48
@@ -561,6 +563,7 @@ class LocalHLSConverter(private val context: Context) {
             -hls_list_size $HLS_PLAYLIST_SIZE
             -hls_playlist_type vod
             -start_number 0
+            -master_pl_name $CODECS_PROBE_PLAYLIST
             -hls_segment_filename "$segmentPath"
             "$outputPath"
         """.trimIndent().replace(Regex("\\s+"), " ")
@@ -660,13 +663,16 @@ class LocalHLSConverter(private val context: Context) {
         val bandwidth720p = resolution720pBitrate.replace("k", "").toIntOrNull() ?: 1000
         val bandwidth480p = resolution480pBitrate.replace("k", "").toIntOrNull() ?: 500
         
+        val codecs720p = takeCodecsAttribute(File(outputDir, "720p"))
+        val codecs480p = takeCodecsAttribute(File(outputDir, "480p"))
+
         // Create master.m3u8 with dual variant structure
         val masterPlaylistContent = """
             #EXTM3U
             #EXT-X-VERSION:3
-            #EXT-X-STREAM-INF:BANDWIDTH=${bandwidth720p * 1000},RESOLUTION=${width720}x${height720}
+            #EXT-X-STREAM-INF:BANDWIDTH=${bandwidth720p * 1000},RESOLUTION=${width720}x${height720}$codecs720p
             720p/playlist.m3u8
-            #EXT-X-STREAM-INF:BANDWIDTH=${bandwidth480p * 1000},RESOLUTION=${width480}x${height480}
+            #EXT-X-STREAM-INF:BANDWIDTH=${bandwidth480p * 1000},RESOLUTION=${width480}x${height480}$codecs480p
             480p/playlist.m3u8
         """.trimIndent()
 
@@ -691,12 +697,14 @@ class LocalHLSConverter(private val context: Context) {
         // Convert bitrate string (e.g., "1111k") to bandwidth integer (e.g., 1111000)
         val bandwidth480p = resolution480pBitrate.replace("k", "").toIntOrNull() ?: 500
         
+        val codecs480p = takeCodecsAttribute(outputDir)
+
         // Create master.m3u8 pointing to root-level playlist.m3u8
         // Matches iOS behavior: master.m3u8 and playlist.m3u8 both at root
         val masterPlaylistContent = """
             #EXTM3U
             #EXT-X-VERSION:3
-            #EXT-X-STREAM-INF:BANDWIDTH=${bandwidth480p * 1000},RESOLUTION=${width480}x${height480}
+            #EXT-X-STREAM-INF:BANDWIDTH=${bandwidth480p * 1000},RESOLUTION=${width480}x${height480}$codecs480p
             playlist.m3u8
         """.trimIndent()
 
@@ -705,6 +713,26 @@ class LocalHLSConverter(private val context: Context) {
         
         Timber.tag(TAG).d("Created single variant master playlist: ${masterFile.absolutePath}")
         Timber.tag(TAG).d("480p: ${width480}x${height480} @ ${resolution480pBitrate}")
+    }
+
+    /**
+     * Reads the CODECS ffmpeg named for the variant in [variantDir] and deletes its probe
+     * master ([CODECS_PROBE_PLAYLIST]) so it is not uploaded. Returns `,CODECS="…"`, or ""
+     * when ffmpeg could not name them. ffmpeg's HLS muxer reads the codecs from the encoded
+     * stream itself, which a fixed string could not match across MediaCodec encoders and
+     * copied streams. Listing codecs lets ExoPlayer prepare from the master alone instead of
+     * first downloading part of a segment of the first variant.
+     */
+    private fun takeCodecsAttribute(variantDir: File): String {
+        val probe = File(variantDir, CODECS_PROBE_PLAYLIST)
+        val text = probe.readText()
+        probe.delete()
+        val codecs = Regex("CODECS=\"[^\"]+\"").find(text)?.value
+        if (codecs == null) {
+            Timber.tag(TAG).w("ffmpeg named no codecs for ${variantDir.name}")
+            return ""
+        }
+        return ",$codecs"
     }
 
     /**
