@@ -813,12 +813,19 @@ private fun QuotePreviewCard(original: Tweet) {
             )
         } else if (isVideo) {
             // The quoted video is never played in the feed, so its poster cannot
-            // come from a rendered player snapshot; opt into bounded remote
-            // extraction or the card stays a gray box.
-            VideoManager.ensureVideoPoster(
-                context, attachment.mid, mediaUrl, mediaType, null,
-                allowRemoteExtraction = true
-            )
+            // come from a rendered player snapshot. Show its uploaded poster, else
+            // opt into bounded remote extraction or the card stays a gray box.
+            val shown = mediaUrl != null && attachment.previewMid != null &&
+                VideoManager.showUploadedPoster(
+                    context, attachment.mid, mediaUrl, attachment.previewMid,
+                    original.authorId, isVisible = true
+                )
+            if (!shown) {
+                VideoManager.ensureVideoPoster(
+                    context, attachment.mid, mediaUrl, mediaType, null,
+                    allowRemoteExtraction = true
+                )
+            }
         }
     }
 

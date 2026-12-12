@@ -284,7 +284,9 @@ fun MediaItemView(
                         enableTapToShowControls = enableTapToShowControls,
                         playbackTweetId = playbackTweetId,
                         playbackVideoId = playbackVideoId,
-                        containerTopY = containerTopY
+                        containerTopY = containerTopY,
+                        posterMid = mediaItems[index].previewMid,
+                        ownerId = tweet.authorId
                     )
                 }
             }

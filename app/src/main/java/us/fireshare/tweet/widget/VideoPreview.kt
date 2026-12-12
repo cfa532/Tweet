@@ -62,7 +62,11 @@ fun VideoPreview(
     enableTapToShowControls: Boolean = false,
     playbackTweetId: MimeiId? = null,
     playbackVideoId: String? = null,
-    containerTopY: Float? = null
+    containerTopY: Float? = null,
+    /** The video's uploaded poster image (its attachment's previewMid), if it has one. */
+    posterMid: MimeiId? = null,
+    /** The video's author, for the poster's route when the URL's node misses it. */
+    ownerId: MimeiId? = null
 ) {
     val context = LocalContext.current
     val rootView = LocalView.current
@@ -272,6 +276,12 @@ fun VideoPreview(
 
     // --- ExoPlayer (regenerated on force-recreate) ---
     val cachedPoster = if (videoMid != null) VideoManager.posterBitmaps[videoMid] else null
+    // The uploaded poster covers the box until the player draws its first frame.
+    LaunchedEffect(videoMid, posterMid, url) {
+        if (videoMid != null && posterMid != null && url != null) {
+            VideoManager.showUploadedPoster(context, videoMid, url, posterMid, ownerId, isVisible = true)
+        }
+    }
     val exoPlayer = remember(playerKey, playerGeneration, preloadGeneration, shouldAcquirePlayer, url, videoType, resolvedHlsUrl) {
         if (!shouldAcquirePlayer || url == null) {
             MediaLog.d("VideoLoading") {

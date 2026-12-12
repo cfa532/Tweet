@@ -1375,6 +1375,45 @@ object VideoManager {
         hlsFallbackListeners.clear()
     }
 
+    /**
+     * Shows a video's uploaded poster (its `previewMid`, per the data contract's video
+     * posters) as its cover until the player draws a frame. A poster is a JPEG of at most
+     * ~200 KB, so unlike a frame it needs none of the video: it is the only cover a video
+     * can have before its opening has downloaded. Cached under the video's mid, the way an
+     * image's feed preview is cached under the image's mid.
+     *
+     * Returns whether a cover is now shown for [videoMid].
+     */
+    suspend fun showUploadedPoster(
+        context: Context,
+        videoMid: MimeiId,
+        videoUrl: String,
+        posterMid: MimeiId,
+        ownerId: MimeiId?,
+        isVisible: Boolean
+    ): Boolean {
+        if (posterBitmaps.containsKey(videoMid)) return true
+        val image = ImageCacheManager.downloadAndCacheImage(
+            context, videoUrl, videoMid,
+            isVisible = isVisible,
+            ownerId = ownerId,
+            previewMid = posterMid,
+            allowRouteLookup = true
+        ) ?: return false
+        // The image cache keeps this bitmap, and posterBitmaps recycles what it drops.
+        val cover = withContext(Dispatchers.Default) {
+            image.copy(Bitmap.Config.ARGB_8888, false)
+        } ?: return false
+        return withContext(Dispatchers.Main) {
+            if (posterBitmaps.containsKey(videoMid)) {
+                cover.recycle()
+            } else {
+                saveVideoPoster(videoMid, cover)
+            }
+            true
+        }
+    }
+
     fun ensureVideoPoster(
         context: Context,
         videoMid: MimeiId,

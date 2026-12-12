@@ -33,7 +33,8 @@ import us.fireshare.tweet.datamodel.TweetCacheManager
  *
  * - Authors: profiles and avatar thumbnails first, including rows without attachments.
  * - Images: the feed-size preview, into the normal image cache. Already on disk: skipped.
- * - Videos: the first seconds on disk via [VideoHeadPrefetch]. No player is created.
+ * - Videos: the uploaded poster (when the video has one) into the image cache, then the
+ *   first seconds on disk via [VideoHeadPrefetch]. No player is created.
  */
 object IdleMediaPreload {
 
@@ -55,7 +56,13 @@ object IdleMediaPreload {
             val previewMid: MimeiId?
         ) : Item
 
-        data class Video(override val mid: MimeiId, val url: String, val type: MediaType) : Item
+        data class Video(
+            override val mid: MimeiId,
+            val url: String,
+            val type: MediaType,
+            val posterMid: MimeiId?,
+            val ownerId: MimeiId
+        ) : Item
     }
 
     /**
@@ -150,7 +157,21 @@ object IdleMediaPreload {
                     allowRouteLookup = true
                 )
             }
-            is Item.Video -> VideoHeadPrefetch.run(context, item.url, item.mid, item.type)
+            is Item.Video -> {
+                // The poster goes to disk only: the cell shows it from there on appear.
+                if (item.posterMid != null && !ImageCacheManager.hasDiskCachedImage(context, item.mid)) {
+                    ImageCacheManager.downloadAndCacheImage(
+                        context,
+                        item.url,
+                        item.mid,
+                        isVisible = false,
+                        ownerId = item.ownerId,
+                        previewMid = item.posterMid,
+                        allowRouteLookup = true
+                    )
+                }
+                VideoHeadPrefetch.run(context, item.url, item.mid, item.type)
+            }
         }
     }
 
@@ -202,7 +223,9 @@ object IdleMediaPreload {
                             val url = attachment.url?.takeIf { it.isNotBlank() }
                                 ?: HproseInstance.getMediaUrl(attachment.mid, baseUrl)
                                 ?: continue
-                            items.add(Item.Video(attachment.mid, url, attachment.type))
+                            items.add(
+                                Item.Video(attachment.mid, url, attachment.type, attachment.previewMid, source.authorId)
+                            )
                         }
                         else -> Unit
                     }
