@@ -23,6 +23,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import timber.log.Timber
+import java.util.concurrent.ConcurrentHashMap
 import us.fireshare.tweet.HproseInstance
 import us.fireshare.tweet.HproseInstance.appUser
 import us.fireshare.tweet.HproseInstance.uploadToIPFS
@@ -34,6 +35,27 @@ import us.fireshare.tweet.datamodel.Tweet
 import us.fireshare.tweet.datamodel.TweetCacheManager
 import us.fireshare.tweet.datamodel.User
 import us.fireshare.tweet.ui.components.WriteFailures
+
+private const val ATTACHMENT_ATTEMPTS = 3
+
+/**
+ * Uploads one tweet or comment attachment, trying three times 2 s and 4 s apart,
+ * as iOS does. A media transfer is safe to repeat; publishing the post never is.
+ */
+private suspend fun uploadAttachment(uri: String, uploadUser: User, tag: String): MimeiFileType? {
+    for (attempt in 0 until ATTACHMENT_ATTEMPTS) {
+        if (attempt > 0) delay(2_000L * attempt)
+        try {
+            uploadToIPFS(uri.toUri(), uploadUser = uploadUser)?.let { return it }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Timber.tag(tag).w(e, "Attachment upload threw")
+        }
+        Timber.tag(tag).w("Attachment attempt ${attempt + 1}/$ATTACHMENT_ATTEMPTS failed")
+    }
+    return null
+}
 
 @HiltWorker
 class UploadCommentWorker @AssistedInject constructor(
@@ -67,6 +89,7 @@ class UploadCommentWorker @AssistedInject constructor(
             if (runAttemptCount >= 2) {
                 Timber.tag("UploadCommentWorker").d("Maximum retry attempts reached (attempt $runAttemptCount), giving up")
                 reportCommentFailure("Comment upload failed after 2 attempts")
+                uploadedAttachments.remove(id.toString())
                 cleanupPermissions()
                 return Result.failure()
             }
@@ -108,32 +131,22 @@ class UploadCommentWorker @AssistedInject constructor(
             val isChecked = inputData.getBoolean("isCheckedToTweet", false)
             val commentContent = inputData.getString("content")     // comment content
 
-            val attachments = withContext(Dispatchers.IO) {
-                attachmentUriStrings.mapNotNull { uriString ->
-                    try {
-                        val uri = uriString.toUri()
-                        Timber.tag("UploadCommentWorker").d("Starting upload for URI: $uri")
-                        Timber.tag("UploadCommentWorker").d("Calling uploadToIPFS for URI: $uri")
-                        val result = uploadToIPFS(uri)
-                        if (result != null) {
-                            Timber.tag("UploadCommentWorker").d("Successfully uploaded attachment: ${result.mid}")
-                        } else {
-                            Timber.tag("UploadCommentWorker").e("uploadToIPFS returned null for URI: $uri")
-                        }
-                        result
-                    } catch (e: Exception) {
-                        Timber.tag("UploadCommentWorker").e(e, "Error uploading attachment: $uriString")
-                        null // Return null in case of error
+            // Attachments finished in an earlier attempt of this work are not sent again.
+            val workId = id.toString()
+            val attachments = mutableListOf<MimeiFileType>()
+            for ((index, uri) in attachmentUriStrings.withIndex()) {
+                val attachment = uploadedAttachments[workId]?.get(uri)
+                    ?: uploadAttachment(uri, appUser, "UploadCommentWorker")?.also {
+                        uploadedAttachments.merge(workId, mapOf(uri to it)) { old, new -> old + new }
                     }
+                if (attachment == null) {
+                    // Each attachment already had its own retries: this failure is final.
+                    reportCommentFailure("Upload failed for attachment ${index + 1}")
+                    uploadedAttachments.remove(workId)
+                    cleanupPermissions()
+                    return Result.failure()
                 }
-            }
-            if (attachmentUriStrings.size != attachments.size) {
-                Timber.tag("UploadCommentWorker").e("Attachments upload failure")
-                // Only show toast on final attempt
-                if (runAttemptCount >= 1) {
-                    reportCommentFailure("Attachments upload failure")
-                }
-                return Result.failure()
+                attachments.add(attachment)
             }
             val comment = Tweet(
                 mid = TW_CONST.GUEST_ID,  // placeholder
@@ -172,13 +185,12 @@ class UploadCommentWorker @AssistedInject constructor(
                         Timber.tag("UploadCommentWorker").e("Quote tweet upload failed")
                     }
                 }
+                uploadedAttachments.remove(workId)
                 cleanupPermissions()
                 return Result.success()
             } else {
-                // Only show toast on final attempt
-                if (runAttemptCount >= 1) {
-                    reportCommentFailure("Comment upload failed")
-                }
+                reportCommentFailure("Comment upload failed")
+                uploadedAttachments.remove(workId)
                 cleanupPermissions()
                 return Result.failure()
             }
@@ -189,16 +201,15 @@ class UploadCommentWorker @AssistedInject constructor(
             throw e
         } catch (e: Exception) {
             Timber.tag("UploadCommentWorker").e(e, "Error in doWork")
-            // Only show toast on final attempt
-            if (runAttemptCount >= 1) {
-                reportCommentFailure("Comment upload failed: ${e.message}")
-            }
-            cleanupPermissions()
             // Transient errors use the configured backoff for one retry; the
             // runAttemptCount gates above expect Result.retry to be reachable.
+            // The retry reads the attachments again, so their permissions stay.
             if (runAttemptCount < 1) {
                 Result.retry()
             } else {
+                reportCommentFailure("Comment upload failed: ${e.message}")
+                uploadedAttachments.remove(id.toString())
+                cleanupPermissions()
                 Result.failure()
             }
         }
@@ -208,6 +219,14 @@ class UploadCommentWorker @AssistedInject constructor(
     private fun reportCommentFailure(reason: String) {
         Timber.tag("UploadCommentWorker").e("Comment upload failed: $reason")
         WriteFailures.report(R.string.comment_failed)
+    }
+
+    private companion object {
+        /**
+         * Attachments uploaded so far, by work id, then URI. Kept in memory only: a
+         * retry usually runs in the same process; after a restart they upload again.
+         */
+        val uploadedAttachments = ConcurrentHashMap<String, Map<String, MimeiFileType>>()
     }
 }
 
@@ -241,7 +260,7 @@ class UploadTweetWorker @AssistedInject constructor(
                     .find { it.workId == workId }?.uploadedAttachments ?: emptyMap()
                 val attachments = mutableListOf<MimeiFileType>()
                 for ((index, uri) in attachmentUris.withIndex()) {
-                    val attachment = uploaded[uri] ?: uploadAttachment(uri, author)?.also {
+                    val attachment = uploaded[uri] ?: uploadAttachment(uri, author, "UploadTweetWorker")?.also {
                         uploaded = uploaded + (uri to it)
                         HproseInstance.recordUploadedAttachments(applicationContext, workId, uploaded)
                     }
@@ -286,29 +305,6 @@ class UploadTweetWorker @AssistedInject constructor(
 
     private fun reportFailure(messageRes: Int = R.string.tweet_failed): Result =
         Result.failure(workDataOf("error" to applicationContext.getString(messageRes)))
-
-    /**
-     * Uploads one attachment, trying three times 2 s and 4 s apart, as iOS does.
-     * A media transfer is safe to repeat; publishing the tweet never is.
-     */
-    private suspend fun uploadAttachment(uri: String, author: User): MimeiFileType? {
-        for (attempt in 0 until ATTACHMENT_ATTEMPTS) {
-            if (attempt > 0) delay(2_000L * attempt)
-            try {
-                uploadToIPFS(uri.toUri(), uploadUser = author)?.let { return it }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                Timber.tag("UploadTweetWorker").w(e, "Attachment upload threw")
-            }
-            Timber.tag("UploadTweetWorker").w("Attachment attempt ${attempt + 1}/$ATTACHMENT_ATTEMPTS failed")
-        }
-        return null
-    }
-
-    private companion object {
-        const val ATTACHMENT_ATTEMPTS = 3
-    }
 
     private suspend fun showAppToast(message: String) {
         withContext(Dispatchers.Main) {
