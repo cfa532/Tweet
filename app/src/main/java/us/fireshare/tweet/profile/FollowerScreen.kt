@@ -32,7 +32,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
@@ -53,6 +56,7 @@ import us.fireshare.tweet.navigation.NavTweet
 import us.fireshare.tweet.viewmodel.UserViewModel
 import us.fireshare.tweet.viewmodel.collectUserAsState
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -141,6 +145,8 @@ fun FollowerScreen(
     }
 }
 
+private const val FOLLOWER_RESOLVE_TIMEOUT_MS = 15_000L
+
 @Composable
 fun FollowerItem(
     userId: MimeiId,
@@ -150,6 +156,11 @@ fun FollowerItem(
     val viewModelUser by viewModel.collectUserAsState()
     val cachedUser by collectCachedUserAsState(userId)
     val navController = LocalNavController.current
+    // A follower whose user object was deleted never resolves. Unlike the followings
+    // list, where the row stays so it can be unfollowed, there is nothing to do with it
+    // here, so the row is dropped once it has failed to resolve in time. Saveable, so a
+    // dropped row does not spin again when it is scrolled back into view.
+    var resolveTimedOut by rememberSaveable(userId) { mutableStateOf(false) }
 
     LaunchedEffect(userId) {
         if (userId.isNotEmpty() && userId != TW_CONST.GUEST_ID && cachedUser?.username.isNullOrBlank()) {
@@ -158,9 +169,15 @@ fun FollowerItem(
             }
         }
     }
+    LaunchedEffect(userId) {
+        delay(FOLLOWER_RESOLVE_TIMEOUT_MS)
+        resolveTimedOut = true
+    }
 
     val user = cachedUser?.takeIf { !it.username.isNullOrBlank() } ?: viewModelUser
     val isLoading = user.username.isNullOrEmpty()
+
+    if (isLoading && resolveTimedOut) return
 
     // Show loading placeholder
     if (isLoading) {
