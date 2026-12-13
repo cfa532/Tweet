@@ -174,16 +174,25 @@ fun UserListView(
                     // Keep the current rows on screen while the server answers, then swap
                     // the list in one step. Rows are keyed by user ID, so users still in
                     // the new list keep their composition instead of blanking and re-rendering.
-                    val initialUserIds = withContext(Dispatchers.IO) {
-                        fetchUserIds(0)
+                    // Refill as many rows as were showing, as iOS does: page 0 reloads the
+                    // list from the server, and later pages are slices of that loaded list.
+                    val previousCount = displayedUserCount
+                    val refreshedUserIds = withContext(Dispatchers.IO) {
+                        val ids = fetchUserIds(0).toMutableList()
+                        var page = 1
+                        while (ids.isNotEmpty() && ids.size < previousCount) {
+                            val more = fetchUserIds(page++)
+                            if (more.isEmpty()) break
+                            ids += more
+                        }
+                        ids
                     }
-                    serverDepleted = false
-                    allUserIds = initialUserIds
-                    if (initialUserIds.isNotEmpty()) {
-                        displayedUserCount = minOf(initialUserIds.size, TW_CONST.USER_BATCH_SIZE)
-                    } else {
-                        serverDepleted = true
-                    }
+                    allUserIds = refreshedUserIds
+                    displayedUserCount = minOf(
+                        maxOf(previousCount, TW_CONST.USER_BATCH_SIZE),
+                        refreshedUserIds.size
+                    )
+                    serverDepleted = refreshedUserIds.isEmpty()
                 } finally {
                     isRefreshingAtTop = false
                 }
