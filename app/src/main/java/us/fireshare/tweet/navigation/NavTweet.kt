@@ -106,12 +106,12 @@ object TweetNavType {
 }
 
 /**
- * Supports the legacy /tweet/{tweetId}/{authorId} path, the fragment-form tweet
- * share URL /#tweet/{tweetId}/{authorId}, and the profile share URL
- * /#author/{userId} that iOS shares (TweetWeb writes it #/author/{userId}).
+ * Supports the tweet share URL /#tweet/{tweetId}/{authorId} and the profile share
+ * URL /#author/{userId} (TweetWeb writes them #/tweet/... and #/author/...), and
+ * the path forms /tweet/{tweetId}/{authorId} and /author/{userId}, as iOS does.
  */
 internal fun deepLinkDestination(pathSegments: List<String>, fragment: String?): NavTweet? {
-    val routeSegments = if (pathSegments.firstOrNull() == "tweet") {
+    val routeSegments = if (pathSegments.firstOrNull() in setOf("tweet", "author")) {
         pathSegments
     } else {
         fragment

@@ -45,9 +45,9 @@ Normal domain navigation stays in history mode. Only the separate
 Comment shares append `?fromComment=true&parentTweetId={mid}&parentAuthorId={mid}`
 (inside the hash fragment for the provider-IP format).
 
-A profile is shared as `https://{share domain}/#author/{userId}` (iOS
-`ProfileView`). Android opens it, and TweetWeb's `#/author/{userId}`, on the
-profile screen.
+A profile is shared as `https://dtweet.com/#author/{userId}`, from the profile
+screen's share action on both apps. Both apps open it, the `/author/{userId}`
+path form and TweetWeb's `#/author/{userId}` on the profile screen.
 
 ## Android implementation map
 
@@ -57,7 +57,7 @@ profile screen.
   the debug app cannot steal production `dtweet.com` links.
 - `app/src/main/AndroidManifest.xml` — app-link intent filter with
   `${publicDeepLinkHost}`, root path `/` for fragment-form tweet links, and path
-  patterns `/tweet/.*`, `/user/.*`, `/profile/.*`. Release resolves that host
+  patterns `/tweet/.*` and `/author/.*`, the path forms iOS also claims. Release resolves that host
   to `dtweet.com`; debug resolves it to `debug.dtweet.invalid`.
 - `app/src/main/java/us/fireshare/tweet/HproseInstance.kt` — `check_upgrade`
   supplies the share domain for the feed dropdown menu.

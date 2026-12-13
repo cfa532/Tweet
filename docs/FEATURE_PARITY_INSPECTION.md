@@ -160,11 +160,11 @@ Replace the results below, add a line to the run log, and commit the memo.
 | Feature | Better | Why |
 | ------- | ------ | --- |
 | Chat history across accounts | iOS (Android fixed) | Android kept chats keyed by the contact only and never cleared them on logout, so the next account could see them. Android now clears them on logout. |
-| Posting with attachments | Same (Android fixed) | Both retry each attachment up to 3 times and save progress after each one. Android also survives the app being killed (WorkManager). |
+| Posting with attachments | Same (Android fixed) | Both retry each attachment up to 3 times and save progress after each one, for tweets and comments. Android also survives the app being killed (WorkManager); a comment's finished attachments are kept only while the app runs. |
 | Follow / unfollow | Even (Android fixed) | iOS waits for the server; Android updates at once and undoes the change on failure. Both report a failure once, in the same alert or card as other failed writes. Android used to also post a system notification. |
 | Retweet count | iOS | Retries the idempotent count call once and undoes the optimistic change on failure. Android makes one attempt. |
 | Background new-tweets check | Even (Android fixed) | Both ask for every 15 minutes. iOS runs it when the OS allows and never while the app is open; Android runs it while the app is open too, so the banner can appear without reopening the app. |
-| Deep links | iOS | Both open tweet and profile share links (`#author/{id}`; Android since the fix). iOS also opens `/author/{id}` paths and tweet links without an author ID, and retries links that arrive early. |
+| Deep links | iOS | Both open tweet and profile links, in the `#author/{id}` and `/author/{id}` forms, and both can share a profile (Android since the fix). iOS also opens tweet links without an author ID, and retries links that arrive early. |
 | Session on writes | iOS | Attached in the one function every call goes through; admin moderation without a session stops with a clear message. |
 | Like / bookmark | Even (iOS fixed) | Both reject a server reply that carries neither the user nor the tweet. iOS's instant removal from the saved list is the better UI. |
 
@@ -181,8 +181,14 @@ search, account deletion, message checks and the app-icon badge.
 - [x] Android: follow failures in the same error card as other failed writes. The
   card was already shown while the screen was open; the worker now reports it
   instead, once, and the extra system notification is gone.
-- [x] Android: profile deep links. `#author/{id}` and `#/author/{id}` open the profile.
-  `/author/{id}` paths are not claimed by the manifest; no client shares them.
+- [x] Android: profile deep links. `#author/{id}`, `#/author/{id}` and `/author/{id}`
+  open the profile; the manifest claims `/author/.*` in place of the unused
+  `/user/.*` and `/profile/.*`.
+- [x] Android: share a profile from the profile screen, with the same text and
+  `https://dtweet.com/#author/{id}` link as iOS.
+- [x] Android: per-attachment retry for comments. Finished attachments are kept
+  for the comment's one retry while the app runs.
+- [x] Android: a shown chat notification is cleared on logout.
 - [x] Android: background new-tweets check every 15 minutes instead of 5.
 - [x] iOS: treat a like / bookmark reply that confirms nothing as a failure.
 

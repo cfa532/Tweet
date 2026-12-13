@@ -17,6 +17,11 @@ class DeepLinkDestinationTest {
     }
 
     @Test
+    fun profilePathOpensTheProfile() {
+        assertEquals(NavTweet.UserProfile("u1"), deepLinkDestination(listOf("author", "u1"), null))
+    }
+
+    @Test
     fun profileLinkWithoutUserIdIsIgnored() {
         assertNull(deepLinkDestination(emptyList(), "author/"))
     }
