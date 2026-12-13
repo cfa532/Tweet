@@ -1141,7 +1141,9 @@ class TweetFeedViewModel @Inject constructor() : ViewModel() {
             isPrivate = isPrivate,
             timestamp = System.currentTimeMillis(),
             authorId = authorId,
-            requestId = requestId
+            requestId = requestId,
+            // Posting a failed draft again keeps the attachments it already uploaded.
+            uploadedAttachments = previousDraft?.uploadedAttachments?.filterKeys { it in attachmentUris }
         )
         HproseInstance.saveIncompleteUpload(context, draft, replacesWorkId = previousDraft?.workId)
         try {

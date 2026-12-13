@@ -160,7 +160,7 @@ Replace the results below, add a line to the run log, and commit the memo.
 | Feature | Better | Why |
 | ------- | ------ | --- |
 | Chat history across accounts | iOS (Android fixed) | Android kept chats keyed by the contact only and never cleared them on logout, so the next account could see them. Android now clears them on logout. |
-| Posting with attachments | iOS | Retries each attachment up to 3 times and saves progress after each one. Android fails the whole post on one failed attachment and uploads everything again after a restart. |
+| Posting with attachments | Same (Android fixed) | Both retry each attachment up to 3 times and save progress after each one. Android also survives the app being killed (WorkManager). |
 | Follow / unfollow | iOS | Waits for the server and reports failures in the same alert as other writes. Android updates at once but reports failures as a system notification. |
 | Retweet count | iOS | Retries the idempotent count call once and undoes the optimistic change on failure. Android makes one attempt. |
 | Background new-tweets check | iOS | Every 15 minutes at the OS's discretion. Android reschedules itself every 5 minutes. |
@@ -175,7 +175,9 @@ search, account deletion, message checks and the app-icon badge.
 
 - [x] Android: chat history leaked between accounts on one device. Logout now
   clears the chat database, pending attachment sends, the badge and the chat list.
-- [ ] Android: per-attachment retry and saved progress for tweet uploads.
+- [x] Android: per-attachment retry and saved progress for tweet uploads. Each
+  attachment gets three tries; finished ones are kept with the draft and skipped
+  when the work restarts or the draft is posted again.
 - [ ] Android: follow failures in the same error card as other failed writes.
 - [ ] Android: profile deep links (`/author/{id}`, `#author/{id}`).
 - [ ] Android: background new-tweets check every 15 minutes instead of 5.

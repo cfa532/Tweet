@@ -744,7 +744,10 @@ object HproseInstance {
         val timestamp: Long,
         val authorId: String? = null,
         val requestId: String? = null,
-        val errorDismissed: Boolean = false
+        val errorDismissed: Boolean = false,
+        // Attachments already uploaded, by URI. Nullable: Gson leaves it null for
+        // drafts saved before this field existed.
+        val uploadedAttachments: Map<String, MimeiFileType>? = null
     )
 
     suspend fun init(context: Context, onLocalStateReady: (suspend () -> Unit)? = null) {
@@ -7092,6 +7095,13 @@ object HproseInstance {
         Timber.tag("HproseInstance").d("Saved incomplete upload: ${upload.workId}")
     }
     
+    /** Keeps an upload's finished attachments with its draft, so a rerun skips them. */
+    fun recordUploadedAttachments(context: Context, workId: String, uploaded: Map<String, MimeiFileType>) {
+        val prefs = context.getSharedPreferences("incomplete_uploads", Context.MODE_PRIVATE)
+        val draft = prefs.getString(workId, null)?.let { Gson().fromJson(it, IncompleteUpload::class.java) } ?: return
+        saveIncompleteUpload(context, draft.copy(uploadedAttachments = uploaded))
+    }
+
     /**
      * Remove incomplete upload from SharedPreferences and release URI permissions
      */

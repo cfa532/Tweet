@@ -20,6 +20,7 @@ import dagger.assisted.Assisted
 import dagger.assisted.AssistedInject
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import timber.log.Timber
 import us.fireshare.tweet.HproseInstance
@@ -233,9 +234,17 @@ class UploadTweetWorker @AssistedInject constructor(
             try {
                 val steps = attachmentUris.size + 1
                 setForeground(uploadForegroundInfo(steps, completed = 0))
+                // Attachments this post already uploaded, before WorkManager restarted
+                // the work or in an earlier attempt of the same draft, are not sent again.
+                val workId = id.toString()
+                var uploaded = HproseInstance.getIncompleteUploads(applicationContext)
+                    .find { it.workId == workId }?.uploadedAttachments.orEmpty()
                 val attachments = mutableListOf<MimeiFileType>()
                 for ((index, uri) in attachmentUris.withIndex()) {
-                    val attachment = uploadToIPFS(uri.toUri(), uploadUser = author)
+                    val attachment = uploaded[uri] ?: uploadAttachment(uri, author)?.also {
+                        uploaded = uploaded + (uri to it)
+                        HproseInstance.recordUploadedAttachments(applicationContext, workId, uploaded)
+                    }
                     if (attachment == null) {
                         Timber.tag("UploadTweetWorker").e("Upload failed for attachment ${index + 1}")
                         return reportFailure(R.string.tweet_attachment_failed)
@@ -277,6 +286,29 @@ class UploadTweetWorker @AssistedInject constructor(
 
     private fun reportFailure(messageRes: Int = R.string.tweet_failed): Result =
         Result.failure(workDataOf("error" to applicationContext.getString(messageRes)))
+
+    /**
+     * Uploads one attachment, trying three times 2 s and 4 s apart, as iOS does.
+     * A media transfer is safe to repeat; publishing the tweet never is.
+     */
+    private suspend fun uploadAttachment(uri: String, author: User): MimeiFileType? {
+        for (attempt in 0 until ATTACHMENT_ATTEMPTS) {
+            if (attempt > 0) delay(2_000L * attempt)
+            try {
+                uploadToIPFS(uri.toUri(), uploadUser = author)?.let { return it }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Timber.tag("UploadTweetWorker").w(e, "Attachment upload threw")
+            }
+            Timber.tag("UploadTweetWorker").w("Attachment attempt ${attempt + 1}/$ATTACHMENT_ATTEMPTS failed")
+        }
+        return null
+    }
+
+    private companion object {
+        const val ATTACHMENT_ATTEMPTS = 3
+    }
 
     private suspend fun showAppToast(message: String) {
         withContext(Dispatchers.Main) {
