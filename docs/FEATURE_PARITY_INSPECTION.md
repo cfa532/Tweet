@@ -1,0 +1,189 @@
+# Android / iOS Feature Parity Inspection
+
+A repeatable check that the Android app (`Tweet`) and the iOS app (`Tweet-iOS`)
+offer the same features and implement the shared ones the same way. Rerun it
+after a large feature lands on one platform, before a release, or whenever the
+two apps seem to behave differently.
+
+The latest results are at the end. Each rerun replaces them and adds a line to
+the run log.
+
+---
+
+## Scope
+
+| App | Source to read | Skip |
+| --- | -------------- | ---- |
+| Android | `Tweet/app/src/main`, `fullPlay`, `play` | `.gradle_home`, `build`, `test`, `androidTest` |
+| iOS | `Tweet-iOS/Sources`, `Tweet/*.lproj`, `Tweet.xcodeproj/project.pbxproj` | `DerivedData`, `.derivedData`, `build`, `Pods` |
+
+Both apps talk to `TweetBackendApp/go`. Where the apps disagree about what the
+server does, the backend and
+`Leither/cfa532-docs/integrations/tweet/DATA_AND_SYNC_CONTRACT.md` decide.
+
+---
+
+## Procedure
+
+### 1. Inventory
+
+List the source files of each app and line up the screens:
+
+- Android: routes in `navigation/NavTweet.kt` and `navigation/TweetNavGraph.kt`.
+- iOS: tabs in `App/ContentView.swift`, pushed destinations in
+  `App/AppNavigationDestinations.swift`, and the sheets each screen presents.
+
+### 2. Feature presence sweep
+
+Count the files that mention each feature in each app. A zero on one side, or
+a very lopsided pair, is a lead to read, not a verdict. Run with `bash`; zsh
+expands the `--include` globs itself and matches nothing.
+
+```bash
+cd /Users/cfa532/Documents/GitHub
+bash -c '
+A=Tweet/app/src; I=Tweet-iOS/Sources
+while IFS= read -r pat; do
+  a=$(grep -rliE "$pat" $A --include="*.kt" | grep -v /test/ | wc -l)
+  i=$(grep -rliE "$pat" $I --include="*.swift" | wc -l)
+  printf "%-55s A:%4s  I:%4s\n" "$pat" $a $i
+done <<EOF
+poll
+report(Tweet|User|Content)|ReportTweet
+termsOfService|eula
+contentFilter
+ownerSession|pairing
+pin(ned)?Tweet|togglePin
+bookmark
+favorite
+retweet
+deleteAccount
+AdminTweetEdit|editTweet|updateTweet
+isPrivate
+pdf
+hls
+upgrade
+workmanager|BGTaskScheduler
+badge
+deeplink|appLinks
+qrcode|codeScanner|AVMetadataObject
+agentToken
+mention
+blockUser|block_user
+EOF'
+```
+
+### 3. Menus, settings and strings
+
+User-visible actions are easiest to compare through their labels:
+
+- Tweet menu: `tweet/TweetDropdownMenuItems.kt` against the `UIAction`s and
+  `Button`s in `Tweet/TweetItemHeaderView.swift`.
+- Settings: `R.string` keys used in `profile/SystemSettings.kt` (resolve them in
+  `res/values/strings.xml`) against the strings in `Screens/Settings.swift`.
+- Chat: `R.string` keys in `chat/*.kt` and `viewmodel/Chat*.kt` against the
+  strings in `Features/Chat/*.swift`.
+- Languages: `res/values-*` against `Tweet/*.lproj`.
+
+A screen that exists in source is not yet a feature. Check that something
+presents it and that its actions do something. iOS once shipped
+`PollCreationView`, which nothing presented and whose Add button only closed
+the screen.
+
+### 4. Implementation review of shared features
+
+Both apps keep their server calls in `HproseInstance` (Kotlin and Swift), mostly
+under the same function names. Compare these pairs side by side:
+
+| Feature | Android | iOS |
+| ------- | ------- | --- |
+| Session on writes | `runWrite`, `userSession`, `ownedAccountKey` | `invokeApplication`, `userSession`, `ownedAccountID` |
+| Like / bookmark | `toggleSavedTweet` | `toggleSavedTweet`, `savedTweetWriteRoute` |
+| Retweet and its count | `retweet`, `updateRetweetCount` | `retweet`, `updateRetweetCount`, `decrementRetweetCountOfOriginal` |
+| Delete tweet | `deleteTweet` | `deleteTweet`, `removeDeletedTweetLocally` |
+| Pin, privacy, admin edit | `togglePinnedTweet`, `editTweetAsAdmin` | `togglePinnedTweet`, `toggleTweetPrivacy`, `updateTweet` |
+| Posting | `service/TweetWorker.kt` (`UploadTweetWorker`), `viewmodel/TweetFeedViewModel.uploadTweet` | `Core/TweetUploadManager.swift`, `Core/UploadProgressManager.swift` |
+| Video upload | `service/MediaUploadService.processVideoWithRouting` | `HproseInstance.MediaProcessor.processVideo` |
+| Comments | `uploadComment`, `fetchComments`, `delComment` | `addComment`, `fetchComments`, `deleteComment` |
+| Follow | `viewmodel/UserViewModel.toggleFollowingOptimistic`, `FollowUserWorker` | `FollowAction` in `App/TweetApp.swift` |
+| Feed and new-tweets banner | `viewmodel/TweetFeedViewModel.kt`, `service/MainFeedCheckWorker.kt` | `Features/Home/FollowingsTweetViewModel.swift`, `AppDelegate` background tasks |
+| Chat send / fetch | `sendMessage`, `fetchMessages`, `checkNewMessages` | `sendToSenderNodeWithRetry`, `fetchMessages`, `checkNewMessages` |
+| Chat storage | `chat/ChatSessionRepository.kt`, `datamodel/ChatMessage.kt` (Room) | `Core/ChatCacheManager.swift` (CoreData) |
+| Login, logout, delete account | `login`, `viewmodel/UserViewModel.logout`, `deleteAccount` | `login`, `logout`, `deleteAccount` |
+| Search | `service/SearchScreen.kt`, `TweetCacheManager.search*Incremental` | `Features/Search/SearchScreen.swift`, `TweetCacheManager.search*Incremental` |
+| Deep links | `parseDeepLink` in `navigation/TweetNavGraph.kt` | `Utils/DeeplinkManager.swift` |
+| Background checks | `TweetApplication` work requests, `MessageCheckWorker` | `AppDelegate` `BGAppRefreshTask` handlers |
+
+For every pair, check:
+
+- **Offline**: refused up front, or sent and left to fail?
+- **Server confirmation**: is a reply that confirms nothing treated as success?
+- **Retries**: only idempotent calls retried (`retweet_added` / `retweet_removed`,
+  explicit-state toggles); publishing a tweet or comment never repeated.
+- **Optimistic UI**: is the change undone when the write fails, and does the
+  failure reach the user the same way as other failed writes?
+- **Session**: is `usersid` attached for owned entries, and are credentials sent
+  only to the account's own root node?
+- **Account scoping**: does anything stored or held in memory survive logout
+  and show up for the next account on the same device? Check databases,
+  activity-scoped view models, in-memory queues and the badge.
+- **Background cost**: how often does it wake up while the app is in the background?
+
+Where the two differ, say which one is better and why. A finding names files
+and lines; check each one in the code before reporting it.
+
+### 5. Record
+
+Replace the results below, add a line to the run log, and commit the memo.
+
+---
+
+## Latest results (2026-12-13)
+
+### Features on one platform only
+
+| iOS only | Android only |
+| -------- | ------------ |
+| Owner pairing by QR or imported node key (`OwnerSession.swift`) | In-app APK update, `full` flavor (`TweetActivity.checkForUpgrade`) |
+| Report Tweet: sends a report to the admin and hides the tweet on the reporter's device until restart | @mention suggestions while typing and highlighted @mentions |
+| Filter Content: block the author | Chat: retry a failed attachment; sending continues after leaving the chat |
+| Make Public / Private from the tweet menu | Chat: copy text |
+| Terms of Service at registration | Light / Dark / System theme choice |
+| Agent token in Settings | Cache usage panel in Settings |
+| In-app PDF viewer | Privacy Policy screen |
+| Uploads resume after an app restart | A failed upload reopens as a draft |
+| Mac (Catalyst) app | |
+| Settings: Mute Videos, Server IP | |
+
+### Shared features that differ
+
+| Feature | Better | Why |
+| ------- | ------ | --- |
+| Chat history across accounts | iOS | Android kept chats keyed by the contact only and never cleared them on logout, so the next account could see them. Being fixed; see open items. |
+| Posting with attachments | iOS | Retries each attachment up to 3 times and saves progress after each one. Android fails the whole post on one failed attachment and uploads everything again after a restart. |
+| Follow / unfollow | iOS | Waits for the server and reports failures in the same alert as other writes. Android updates at once but reports failures as a system notification. |
+| Retweet count | iOS | Retries the idempotent count call once and undoes the optimistic change on failure. Android makes one attempt. |
+| Background new-tweets check | iOS | Every 15 minutes at the OS's discretion. Android reschedules itself every 5 minutes. |
+| Deep links | iOS | Also opens profile links and tweet links without an author ID, and retries links that arrive early. |
+| Session on writes | iOS | Attached in the one function every call goes through; admin moderation without a session stops with a clear message. |
+| Like / bookmark | Android | Rejects a server reply that confirms nothing; iOS accepts it. iOS's instant removal from the saved list is the better UI. |
+
+Same on both: deleting tweets, chat send retries, video upload routing, local
+search, account deletion, message checks and the app-icon badge.
+
+### Open items
+
+- [ ] Android: chat history leaks between accounts on one device.
+- [ ] Android: per-attachment retry and saved progress for tweet uploads.
+- [ ] Android: follow failures in the same error card as other failed writes.
+- [ ] Android: profile deep links (`/author/{id}`, `#author/{id}`).
+- [ ] Android: background new-tweets check every 15 minutes instead of 5.
+- [ ] iOS: treat a like / bookmark reply that confirms nothing as a failure.
+
+---
+
+## Run log
+
+| Date | Android commit | iOS commit | Notes |
+| ---- | -------------- | ---------- | ----- |
+| 2026-12-13 | `5b1afaf0` | `b6abdbc6a` | First run. iOS report no longer deletes the tweet on the server; dead poll and filter UI removed from iOS. |

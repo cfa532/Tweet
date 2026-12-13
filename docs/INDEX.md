@@ -28,6 +28,7 @@
 | [POSTING_RESTRICTIONS.md](./POSTING_RESTRICTIONS.md) | Posting limits and product rules |
 | [DEEP_LINK_IMPLEMENTATION.md](./DEEP_LINK_IMPLEMENTATION.md) | Deep link routing behavior |
 | [TWEET_CACHING_ALGORITHM.md](./TWEET_CACHING_ALGORITHM.md) | Tweet cache model and lifecycle |
+| [FEATURE_PARITY_INSPECTION.md](./FEATURE_PARITY_INSPECTION.md) | Repeatable Android / iOS feature comparison, with latest results |
 
 ---
 
