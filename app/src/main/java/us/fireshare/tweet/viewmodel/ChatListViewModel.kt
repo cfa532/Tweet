@@ -19,6 +19,7 @@ import us.fireshare.tweet.R
 import us.fireshare.tweet.chat.ChatSessionRepository
 import us.fireshare.tweet.datamodel.ChatMessage
 import us.fireshare.tweet.datamodel.ChatSession
+import us.fireshare.tweet.datamodel.FeedResetReason
 import us.fireshare.tweet.datamodel.MimeiId
 import us.fireshare.tweet.datamodel.TweetEvent
 import us.fireshare.tweet.datamodel.TweetNotificationCenter
@@ -65,6 +66,10 @@ class ChatListViewModel @Inject constructor(
                         hasNews = false
                     )
                     updateSession(previewMessage, hasNews = false)
+                } else if (event is TweetEvent.FeedResetRequested && event.reason == FeedResetReason.LOGOUT) {
+                    // This view model lives as long as the activity, past a sign-out.
+                    // Logout has emptied the chat database; drop the list it was loaded from.
+                    _chatSessions.value = emptyList()
                 }
             }
         }

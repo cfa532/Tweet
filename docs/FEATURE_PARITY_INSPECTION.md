@@ -159,7 +159,7 @@ Replace the results below, add a line to the run log, and commit the memo.
 
 | Feature | Better | Why |
 | ------- | ------ | --- |
-| Chat history across accounts | iOS | Android kept chats keyed by the contact only and never cleared them on logout, so the next account could see them. Being fixed; see open items. |
+| Chat history across accounts | iOS (Android fixed) | Android kept chats keyed by the contact only and never cleared them on logout, so the next account could see them. Android now clears them on logout. |
 | Posting with attachments | iOS | Retries each attachment up to 3 times and saves progress after each one. Android fails the whole post on one failed attachment and uploads everything again after a restart. |
 | Follow / unfollow | iOS | Waits for the server and reports failures in the same alert as other writes. Android updates at once but reports failures as a system notification. |
 | Retweet count | iOS | Retries the idempotent count call once and undoes the optimistic change on failure. Android makes one attempt. |
@@ -173,7 +173,8 @@ search, account deletion, message checks and the app-icon badge.
 
 ### Open items
 
-- [ ] Android: chat history leaks between accounts on one device.
+- [x] Android: chat history leaked between accounts on one device. Logout now
+  clears the chat database, pending attachment sends, the badge and the chat list.
 - [ ] Android: per-attachment retry and saved progress for tweet uploads.
 - [ ] Android: follow failures in the same error card as other failed writes.
 - [ ] Android: profile deep links (`/author/{id}`, `#author/{id}`).

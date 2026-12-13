@@ -52,7 +52,9 @@ import us.fireshare.tweet.datamodel.TweetNotificationCenter
 import us.fireshare.tweet.datamodel.User
 import us.fireshare.tweet.datamodel.UserContentType
 import us.fireshare.tweet.datamodel.UserRoutes
+import us.fireshare.tweet.service.BadgeStateManager
 import us.fireshare.tweet.service.FollowUserWorker
+import us.fireshare.tweet.service.PendingChatUploads
 import java.util.concurrent.ConcurrentHashMap
 
 enum class SavedMutationUpdatePhase {
@@ -1738,6 +1740,11 @@ class UserViewModel @AssistedInject constructor(
         // credential and every cached Leither session go with it.
         HproseInstance.clearOwnerIdentity()
         Tweet.clearInteractionOverrides()
+        // Chats belong to the account signing out: stored ones, attachment sends
+        // still listed in a conversation, and the unread badge.
+        HproseInstance.clearChatData()
+        PendingChatUploads.clear()
+        BadgeStateManager.clearBadge()
         val guestUser = User.getInstance(TW_CONST.GUEST_ID)
         guestUser.followingList = HproseInstance.getAlphaIds()
         appUser = guestUser

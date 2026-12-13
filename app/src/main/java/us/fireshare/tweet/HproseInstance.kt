@@ -2526,6 +2526,15 @@ object HproseInstance {
     }
 
     /**
+     * The chat database holds one account's chats: a chat is keyed by the
+     * contact alone. Signing out empties it, as iOS does, so the next account
+     * on this device starts without them.
+     */
+    suspend fun clearChatData() = withContext(Dispatchers.IO) {
+        chatDatabase.clearAllTables()
+    }
+
+    /**
      * Point a user's reads at the node that just took a write for them.
      *
      * Writes land on hostIds[0] (the root host) while reads are served by the access

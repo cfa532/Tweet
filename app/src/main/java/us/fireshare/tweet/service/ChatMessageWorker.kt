@@ -62,6 +62,11 @@ object PendingChatUploads {
 
     fun forConversation(receiptId: String): List<ChatMessage> =
         pending.values.filter { it.receiptId == receiptId }
+
+    /** On sign-out: the listed sends belong to the account that is leaving. */
+    fun clear() {
+        pending.clear()
+    }
 }
 
 @HiltWorker
