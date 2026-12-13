@@ -2485,16 +2485,25 @@ object HproseInstance {
         params: Map<String, Any?>
     ): T? {
         val owner = ownedAccountKey(entry, params)
+        // Other owned writes are still accepted without a session, but the backend
+        // refuses moderation without one and answers only "Session invalid". Stop
+        // before sending and tell the admin how to get a session, as iOS does.
+        val requiresSession = entry == "admin_mutate_tweet"
         val sid = owner?.let { userSession(it, nodeUrl, client) }
+        if (requiresSession && sid == null) throw adminSessionRequired()
         val request = if (sid != null) params + ("usersid" to sid) else params
         val reply = client.runMApp<T>(entry, request)
         if (owner != null && UserSession.isSessionInvalid(reply)) {
             UserSession.discardSession(owner, nodeUrl)
             val renewed = userSession(owner, nodeUrl, client)
             if (renewed != null) return client.runMApp<T>(entry, params + ("usersid" to renewed))
+            if (requiresSession) throw adminSessionRequired()
         }
         return reply
     }
+
+    private fun adminSessionRequired() =
+        IllegalStateException(applicationContext.getString(R.string.admin_session_required))
 
     /**
      * Whether the node behind this user's writable route advertises a

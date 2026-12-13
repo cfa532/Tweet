@@ -258,6 +258,7 @@
     <string name="updating_avatar">アバターを更新中…</string>
     <string name="avatar_update_success">アバターを更新しました</string>
     <string name="delete_account">アカウントを削除</string>
+    <string name="admin_session_required">ログアウトして管理者として再度ログインしてから、もう一度お試しください。</string>
     <string name="edit_by_admin">編集（管理者）</string>
     <string name="edit_tweet">ツイートを編集</string>
     <string name="comment">コメント</string>

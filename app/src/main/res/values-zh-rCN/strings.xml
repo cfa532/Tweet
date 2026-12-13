@@ -19,6 +19,7 @@
     <string name="avatar_update_success">头像更新成功</string>
     <string name="avatar_update_failed">头像更新失败</string>
     <string name="delete_account">注销</string>
+    <string name="admin_session_required">请退出后重新以管理员身份登录，然后重试。</string>
     <string name="edit_by_admin">编辑（管理员）</string>
     <string name="edit_tweet">发帖</string>
     <string name="comment">评论</string>
