@@ -163,7 +163,7 @@ fun FollowerItem(
 
     // A follower that cannot be resolved (deleted) is dropped even if the signed-in user
     // follows it: the followings list keeps that row so it can be unfollowed there.
-    if (rememberUserRowDropped(userId, isResolved = !isLoading, keep = false)) return
+    if (rememberUserRowGaveUp(userId, isResolved = !isLoading, keep = false)) return
 
     // Show loading placeholder
     if (isLoading) {

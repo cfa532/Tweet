@@ -323,27 +323,28 @@ fun UserListView(
 private const val USER_ROW_RESOLVE_TIMEOUT_MS = 15_000L
 
 /**
- * Whether a follower or following row should be left out, as on iOS. A row is dropped when
- * its user is on the reliability blacklist, or has not resolved within
- * [USER_ROW_RESOLVE_TIMEOUT_MS] (a deleted user never resolves). The timeout is recorded as a
- * failure, so the blacklist remembers the user on later visits.
+ * Whether a follower or following row has given up on its user, as on iOS: the user is on
+ * the reliability blacklist, or has not resolved within [USER_ROW_RESOLVE_TIMEOUT_MS] (a
+ * deleted user never resolves). Until then the row shows its loading placeholder.
  *
- * A row with [keep] set (the signed-in user follows that user) is never dropped, so it can
- * still be unfollowed. Rows drop themselves rather than being filtered out of the list,
- * because [UserListView] pages by the number of IDs it holds.
+ * The caller drops a row that gave up, unless [keep] is set (the signed-in user follows that
+ * user): that row stays, showing the user's id, so it can still be unfollowed. Giving up on a
+ * row that is not kept records a failure, so the blacklist remembers the user on later visits.
+ * Rows drop themselves rather than being filtered out of the list, because [UserListView]
+ * pages by the number of IDs it holds.
  */
 @Composable
-fun rememberUserRowDropped(userId: MimeiId, isResolved: Boolean, keep: Boolean): Boolean {
-    // Saveable, so a dropped row does not spin again when it is scrolled back into view.
-    var dropped by rememberSaveable(userId) { mutableStateOf(false) }
-    LaunchedEffect(userId, keep) {
-        if (!keep && HproseInstance.isReliabilityBlacklistedUser(userId)) dropped = true
+fun rememberUserRowGaveUp(userId: MimeiId, isResolved: Boolean, keep: Boolean): Boolean {
+    // Saveable, so a row that gave up does not spin again when scrolled back into view.
+    var gaveUp by rememberSaveable(userId) { mutableStateOf(false) }
+    LaunchedEffect(userId) {
+        if (HproseInstance.isReliabilityBlacklistedUser(userId)) gaveUp = true
     }
     LaunchedEffect(userId, isResolved, keep) {
-        if (isResolved || keep || dropped) return@LaunchedEffect
+        if (isResolved || gaveUp) return@LaunchedEffect
         delay(USER_ROW_RESOLVE_TIMEOUT_MS)
-        HproseInstance.recordReliabilityFailureUser(userId)
-        dropped = true
+        if (!keep) HproseInstance.recordReliabilityFailureUser(userId)
+        gaveUp = true
     }
-    return dropped && !keep
+    return gaveUp
 }
