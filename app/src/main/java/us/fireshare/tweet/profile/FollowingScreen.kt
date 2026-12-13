@@ -274,7 +274,10 @@ fun FollowUserItem(
                         )
                     }
                 }
-                ToggleFollowingButton(userId, viewModel, appUserViewModel)
+                // The signed-in user cannot follow themself, as on iOS.
+                if (userId != appUser.mid) {
+                    ToggleFollowingButton(userId, viewModel, appUserViewModel)
+                }
             }
             Text(
                 text = user.profile?.trim() ?: "",
