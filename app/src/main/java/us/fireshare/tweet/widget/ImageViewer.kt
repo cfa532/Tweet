@@ -893,6 +893,13 @@ fun ImageViewer(
         )
     }
     var imageFile by remember { mutableStateOf<File?>(null) }
+    // The full-screen view's copy of a bitmap that has no cached file. Each copy replaces
+    // and deletes the previous one; the last is deleted when the viewer leaves. Not Compose
+    // state, so setting it from AndroidView.update does not trigger another update.
+    val tempImageFile = remember(mid) { java.util.concurrent.atomic.AtomicReference<File?>(null) }
+    DisposableEffect(tempImageFile) {
+        onDispose { tempImageFile.getAndSet(null)?.delete() }
+    }
     var dragOffset by remember { mutableFloatStateOf(0f) }
     // A visible image gets a fresh retry budget when the screen returns or reconnects.
     var retryCount by remember(mid, canDownload, imageRoutes) { mutableIntStateOf(0) }
@@ -1270,6 +1277,7 @@ fun ImageViewer(
                                         tempFile.outputStream().use { out ->
                                             bitmap.compress(android.graphics.Bitmap.CompressFormat.JPEG, 100, out)
                                         }
+                                        tempImageFile.getAndSet(tempFile)?.delete()
                                         tempFile
                                     }
                                     imageView.setImage(com.davemorrissey.labs.subscaleview.ImageSource.uri(fileToUse.toUri()))
