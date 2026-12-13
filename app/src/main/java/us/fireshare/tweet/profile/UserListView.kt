@@ -171,15 +171,15 @@ fun UserListView(
             coroutineScope.launch {
                 isRefreshingAtTop = true
                 try {
-                    // Reset and reload initial batch
-                    allUserIds = emptyList()
-                    displayedUserCount = 0
-                    serverDepleted = false
+                    // Keep the current rows on screen while the server answers, then swap
+                    // the list in one step. Rows are keyed by user ID, so users still in
+                    // the new list keep their composition instead of blanking and re-rendering.
                     val initialUserIds = withContext(Dispatchers.IO) {
                         fetchUserIds(0)
                     }
+                    serverDepleted = false
+                    allUserIds = initialUserIds
                     if (initialUserIds.isNotEmpty()) {
-                        allUserIds = initialUserIds
                         displayedUserCount = minOf(initialUserIds.size, TW_CONST.USER_BATCH_SIZE)
                     } else {
                         serverDepleted = true
