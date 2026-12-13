@@ -163,7 +163,7 @@ Replace the results below, add a line to the run log, and commit the memo.
 | Posting with attachments | Same (Android fixed) | Both retry each attachment up to 3 times and save progress after each one. Android also survives the app being killed (WorkManager). |
 | Follow / unfollow | Even (Android fixed) | iOS waits for the server; Android updates at once and undoes the change on failure. Both report a failure once, in the same alert or card as other failed writes. Android used to also post a system notification. |
 | Retweet count | iOS | Retries the idempotent count call once and undoes the optimistic change on failure. Android makes one attempt. |
-| Background new-tweets check | iOS | Every 15 minutes at the OS's discretion. Android reschedules itself every 5 minutes. |
+| Background new-tweets check | Even (Android fixed) | Both ask for every 15 minutes. iOS runs it when the OS allows and never while the app is open; Android runs it while the app is open too, so the banner can appear without reopening the app. |
 | Deep links | iOS | Both open tweet and profile share links (`#author/{id}`; Android since the fix). iOS also opens `/author/{id}` paths and tweet links without an author ID, and retries links that arrive early. |
 | Session on writes | iOS | Attached in the one function every call goes through; admin moderation without a session stops with a clear message. |
 | Like / bookmark | Android | Rejects a server reply that confirms nothing; iOS accepts it. iOS's instant removal from the saved list is the better UI. |
@@ -183,7 +183,7 @@ search, account deletion, message checks and the app-icon badge.
   instead, once, and the extra system notification is gone.
 - [x] Android: profile deep links. `#author/{id}` and `#/author/{id}` open the profile.
   `/author/{id}` paths are not claimed by the manifest; no client shares them.
-- [ ] Android: background new-tweets check every 15 minutes instead of 5.
+- [x] Android: background new-tweets check every 15 minutes instead of 5.
 - [ ] iOS: treat a like / bookmark reply that confirms nothing as a failure.
 
 ---

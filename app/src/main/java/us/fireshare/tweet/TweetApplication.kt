@@ -182,8 +182,7 @@ class TweetApplication : Application(), ComponentCallbacks2 {
             messageCheckRequest
         )
 
-        // Schedule main feed checks. This is a self-rescheduling one-time worker
-        // because WorkManager periodic jobs cannot run every 5 minutes.
+        // Schedule main feed checks, every 15 minutes (see MainFeedCheckWorker).
         MainFeedCheckWorker.reschedule(this)
 
         // Video memory monitoring removed - now relies on system memory warnings only

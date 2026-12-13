@@ -25,8 +25,10 @@ import java.util.concurrent.TimeUnit
 /**
  * Checks the main feed in background and lets the UI decide where to show the banner.
  *
- * WorkManager periodic work has a 15-minute minimum interval, so this worker
- * reschedules itself with a 5-minute delay after each run.
+ * Runs every 15 minutes, the interval iOS asks for, because each run calls
+ * update_following_tweets, a heavy write on the user's home node. It is a
+ * one-time request that reschedules itself so that coming to the foreground
+ * can replace the pending run (see [reschedule]).
  */
 @HiltWorker
 class MainFeedCheckWorker @AssistedInject constructor(
@@ -122,7 +124,7 @@ class MainFeedCheckWorker @AssistedInject constructor(
     companion object {
         private const val TAG = "MainFeedCheckWorker"
         private const val UNIQUE_WORK_NAME = "MainFeedCheck"
-        private const val CHECK_INTERVAL_MINUTES = 5L
+        private const val CHECK_INTERVAL_MINUTES = 15L
         @Volatile private var latestRescheduleOperation: Operation? = null
 
         fun reschedule(context: Context): Operation {
