@@ -234,6 +234,7 @@ object HproseInstance {
     private const val ADD_TWEET_EXTENDED_TIMEOUT_MS = 180_000
     private const val DELETE_ACCOUNT_TIMEOUT_MS = 300_000
     private const val TOGGLE_MUTATION_TIMEOUT_MS = 60_000
+    private const val RETWEET_COUNT_ATTEMPTS = 2
     private const val SAVED_TWEET_MUTATION_TIMEOUT_MS = 120_000
     private const val UPDATE_TWEET_TIMEOUT_MS = 240_000
     private const val GET_TWEET_FEED_TIMEOUT_MS = 15_000
@@ -4515,13 +4516,24 @@ object HproseInstance {
             // request and the original author's node is only the target of its
             // delegation.
             val targetUser = if (nodeSupportsEngagementDelegation(author)) appUser else author
-            val rawResponse = try {
-                runWrite<Map<String, Any>>(targetUser, "updateRetweetCount", entry, params, TOGGLE_MUTATION_TIMEOUT_MS)
-            } catch (e: Exception) {
-                Timber.tag("updateRetweetCount").e(e, "Exception calling runMApp for updateRetweetCount, tweetId: ${originalTweet.mid}")
-                throw e
+            // Both entries key the original's retweet list by retweet id, so they are safe
+            // to repeat. Try twice, a second apart, as iOS does: one dropped call would
+            // leave the original counting a retweet that no longer exists.
+            var response: Map<String, Any>? = null
+            for (attempt in 1..RETWEET_COUNT_ATTEMPTS) {
+                try {
+                    response = unwrapV2Response<Map<String, Any>>(
+                        runWrite<Map<String, Any>>(targetUser, "updateRetweetCount", entry, params, TOGGLE_MUTATION_TIMEOUT_MS)
+                    )
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Timber.tag("updateRetweetCount").w(e, "$entry attempt $attempt/$RETWEET_COUNT_ATTEMPTS failed, tweetId: ${originalTweet.mid}")
+                }
+                if (response != null) break
+                if (attempt < RETWEET_COUNT_ATTEMPTS) delay(1_000L)
             }
-            val response = unwrapV2Response<Map<String, Any>>(rawResponse)
+            if (response == null) return null
             adoptWriteRouteForReads(author, entry)
             response?.let { Tweet.from(it) }?.also { updated ->
                 // The RPC response carries the server's authoritative counts but no author,
@@ -4536,6 +4548,8 @@ object HproseInstance {
                 updateCachedTweet(updated, userId = updated.authorId)
                 TweetNotificationCenter.post(TweetEvent.TweetUpdated(updated))
             }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
         } catch (e: Exception) {
             Timber.tag("updateRetweetCount()").e(e)
             null

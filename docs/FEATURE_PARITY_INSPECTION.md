@@ -162,7 +162,7 @@ Replace the results below, add a line to the run log, and commit the memo.
 | Chat history across accounts | iOS (Android fixed) | Android kept chats keyed by the contact only and never cleared them on logout, so the next account could see them. Android now clears them on logout. |
 | Posting with attachments | Same (Android fixed) | Both retry each attachment up to 3 times and save progress after each one, for tweets and comments. Android also survives the app being killed (WorkManager); a comment's finished attachments are kept only while the app runs. |
 | Follow / unfollow | Even (Android fixed) | iOS waits for the server; Android updates at once and undoes the change on failure. Both report a failure once, in the same alert or card as other failed writes. Android used to also post a system notification. |
-| Retweet count | iOS | Retries the idempotent count call once and undoes the optimistic change on failure. Android makes one attempt. |
+| Retweet count | Even (Android fixed) | Both retry the idempotent count call once, a second apart. iOS lowers the count at once and restores it on failure; Android changes nothing until the server answers. |
 | Background new-tweets check | Even (Android fixed) | Both ask for every 15 minutes. iOS runs it when the OS allows and never while the app is open; Android runs it while the app is open too, so the banner can appear without reopening the app. |
 | Deep links | iOS | Both open tweet and profile links, in the `#author/{id}` and `/author/{id}` forms, and both can share a profile (Android since the fix). iOS also opens tweet links without an author ID, and retries links that arrive early. |
 | Session on writes | iOS | Attached in the one function every call goes through; admin moderation without a session stops with a clear message. |
@@ -189,6 +189,7 @@ search, account deletion, message checks and the app-icon badge.
 - [x] Android: per-attachment retry for comments. Finished attachments are kept
   for the comment's one retry while the app runs.
 - [x] Android: a shown chat notification is cleared on logout.
+- [x] Android: retry the retweet count call once when a retweet is deleted.
 - [x] Android: background new-tweets check every 15 minutes instead of 5.
 - [x] iOS: treat a like / bookmark reply that confirms nothing as a failure.
 
