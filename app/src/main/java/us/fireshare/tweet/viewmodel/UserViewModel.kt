@@ -676,15 +676,7 @@ class UserViewModel @AssistedInject constructor(
                         }
 
                         viewModelScope.launch(IO) { rollbackTweetFeed(newFollowingState) }
-                        // Read the name at failure time: the user may have resolved since the tap.
-                        val targetName = targetUser.name ?: targetUser.username ?: subjectUserId
-                        WriteFailures.report(
-                            context.applicationContext.getString(
-                                if (newFollowingState) R.string.follow_failed_for_user
-                                else R.string.unfollow_failed_for_user,
-                                targetName
-                            )
-                        )
+                        // FollowUserWorker reports the failure to the user.
                         cleanupObserver(followRequest.id)
                     }
                     WorkInfo.State.SUCCEEDED -> {

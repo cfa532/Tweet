@@ -412,12 +412,19 @@ class FollowUserWorker @AssistedInject constructor(
         }
     }
 
-    /** Names the user in the notification: name, then username, then id. */
+    /**
+     * Reported here, where the failure is known, so it shows once even after the
+     * screen that started the follow has closed. Names the user: name, then
+     * username, then id.
+     */
     private suspend fun notifyFailure(followedId: MimeiId, isFollowing: Boolean) {
         val target = TweetCacheManager.getCachedUser(followedId)
         val targetName = target?.name ?: target?.username ?: followedId
-        SystemNotificationManager.showFollowOperationFailedNotification(
-            applicationContext, followedId, targetName, isFollowing
+        WriteFailures.report(
+            applicationContext.getString(
+                if (isFollowing) R.string.follow_failed_for_user else R.string.unfollow_failed_for_user,
+                targetName
+            )
         )
     }
 }

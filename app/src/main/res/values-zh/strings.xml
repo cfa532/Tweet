@@ -274,7 +274,6 @@
     <string name="followings_at_username">%1$s 關注的人</string>
     <string name="recommendation">推薦</string>
     <string name="update_following">更新關注狀態</string>
-    <string name="follow_operation_failed_refresh_message">請重新整理關注名單以更新狀態。</string>
     <string name="post_your_reply">發布您的回覆</string>
     <string name="reply">回覆</string>
     <string name="delete_tweet">推文已刪除</string>

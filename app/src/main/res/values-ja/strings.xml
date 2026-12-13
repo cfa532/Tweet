@@ -109,7 +109,6 @@
     <string name="favorite_update_failed">いいねを更新できませんでした。もう一度お試しください。</string>
     <string name="bookmark_update_failed">ブックマークを更新できませんでした。もう一度お試しください。</string>
     <string name="pin_update_failed">ピン留めを更新できませんでした。もう一度お試しください。</string>
-    <string name="follow_operation_failed_refresh_message">フォローリストを更新するには、フォローリストを更新してください。</string>
     <string name="your_favorites">あなたのお気に入り</string>
     <string name="fans_at_username">%sのフォロワー</string>
     <string name="followings_at_username">%sのフォロー中</string>
