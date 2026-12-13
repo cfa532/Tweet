@@ -166,7 +166,7 @@ Replace the results below, add a line to the run log, and commit the memo.
 | Background new-tweets check | Even (Android fixed) | Both ask for every 15 minutes. iOS runs it when the OS allows and never while the app is open; Android runs it while the app is open too, so the banner can appear without reopening the app. |
 | Deep links | iOS | Both open tweet and profile share links (`#author/{id}`; Android since the fix). iOS also opens `/author/{id}` paths and tweet links without an author ID, and retries links that arrive early. |
 | Session on writes | iOS | Attached in the one function every call goes through; admin moderation without a session stops with a clear message. |
-| Like / bookmark | Android | Rejects a server reply that confirms nothing; iOS accepts it. iOS's instant removal from the saved list is the better UI. |
+| Like / bookmark | Even (iOS fixed) | Both reject a server reply that carries neither the user nor the tweet. iOS's instant removal from the saved list is the better UI. |
 
 Same on both: deleting tweets, chat send retries, video upload routing, local
 search, account deletion, message checks and the app-icon badge.
@@ -184,7 +184,7 @@ search, account deletion, message checks and the app-icon badge.
 - [x] Android: profile deep links. `#author/{id}` and `#/author/{id}` open the profile.
   `/author/{id}` paths are not claimed by the manifest; no client shares them.
 - [x] Android: background new-tweets check every 15 minutes instead of 5.
-- [ ] iOS: treat a like / bookmark reply that confirms nothing as a failure.
+- [x] iOS: treat a like / bookmark reply that confirms nothing as a failure.
 
 ---
 
