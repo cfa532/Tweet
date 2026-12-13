@@ -155,6 +155,19 @@ object BlackList {
         }
     }
     
+    /**
+     * Block a resource for the rest of the session without counting a failure. For a caller
+     * that has given up waiting on a lookup: the lookup counts its own failure, so counting
+     * here too would count the same failure twice. Cleared like any session block.
+     */
+    suspend fun blockForSession(resourceId: String) {
+        mutex.withLock {
+            if (sessionBlockedResources.add(resourceId)) {
+                Timber.tag("BlackList").w("Blocked $resourceId for this session")
+            }
+        }
+    }
+
     /** A new visible appearance may retry transient failures without removing a persistent blacklist entry. */
     suspend fun resetSessionFailures(resourceId: String) {
         mutex.withLock {

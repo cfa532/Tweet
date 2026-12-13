@@ -38,6 +38,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import timber.log.Timber
 import us.fireshare.tweet.HproseInstance
+import us.fireshare.tweet.datamodel.BlackList
 import us.fireshare.tweet.datamodel.MimeiId
 import us.fireshare.tweet.datamodel.TW_CONST
 
@@ -329,7 +330,8 @@ private const val USER_ROW_RESOLVE_TIMEOUT_MS = 15_000L
  *
  * The caller drops a row that gave up, unless [keep] is set (the signed-in user follows that
  * user): that row stays, showing the user's id, so it can still be unfollowed. Giving up on a
- * row that is not kept records a failure, so the blacklist remembers the user on later visits.
+ * row that is not kept blocks the user for the session, so later visits drop it at once. It
+ * counts no failure: the user lookup counts its own, once.
  * Rows drop themselves rather than being filtered out of the list, because [UserListView]
  * pages by the number of IDs it holds.
  */
@@ -343,7 +345,7 @@ fun rememberUserRowGaveUp(userId: MimeiId, isResolved: Boolean, keep: Boolean): 
     LaunchedEffect(userId, isResolved, keep) {
         if (isResolved || gaveUp) return@LaunchedEffect
         delay(USER_ROW_RESOLVE_TIMEOUT_MS)
-        if (!keep) HproseInstance.recordReliabilityFailureUser(userId)
+        if (!keep) BlackList.blockForSession(userId)
         gaveUp = true
     }
     return gaveUp
