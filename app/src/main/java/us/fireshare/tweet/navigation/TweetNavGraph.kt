@@ -44,7 +44,6 @@ import androidx.work.WorkManager
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
-import timber.log.Timber
 import us.fireshare.tweet.HproseInstance
 import us.fireshare.tweet.HproseInstance.appUser
 import us.fireshare.tweet.HproseInstance.appUserState
@@ -384,7 +383,7 @@ private fun TweetUploadFailureDialog(onEditDraft: ((String) -> Unit)?) {
     )
 }
 
-private fun NavHostController.openExternalDeepLink(destination: NavTweet.DeepLink) {
+private fun NavHostController.openExternalDeepLink(destination: NavTweet) {
     navigate(destination) {
         popUpTo(graph.startDestinationId) {
             inclusive = true
@@ -393,51 +392,13 @@ private fun NavHostController.openExternalDeepLink(destination: NavTweet.DeepLin
     }
 }
 
-/**
- * Parse deep link from intent
- * Expected URL format: http://dtweet.com/#tweet/{tweetId}/{authorId}
- */
-private fun parseDeepLink(intent: Intent?): NavTweet.DeepLink? {
+/** The screen an app link opens, or null when the intent is not one. */
+private fun parseDeepLink(intent: Intent?): NavTweet? {
     if (intent?.action != Intent.ACTION_VIEW) {
         return null
     }
-    
-    val appLinkData = intent.data
-    if (appLinkData == null) {
-        return null
-    }
-    
-    val pathSegments = appLinkData.pathSegments
-    val routeSegments = if (pathSegments.firstOrNull() == "tweet") {
-        pathSegments
-    } else {
-        appLinkData.fragment
-            ?.split("/")
-            ?.filter { it.isNotEmpty() }
-            .orEmpty()
-    }
-
-    // Supports both the legacy /tweet/{tweetId}/{authorId} path and the
-    // fragment-form /#tweet/{tweetId}/{authorId} share URL.
-    if (routeSegments.size < 3) {
-        Timber.tag("DeepLink").w("Invalid deep link format: expected tweet route with at least 3 segments")
-        return null
-    }
-    
-    if (routeSegments[0] != "tweet") {
-        Timber.tag("DeepLink").w("Invalid deep link format: first segment should be 'tweet', got '${routeSegments[0]}'")
-        return null
-    }
-    
-    val tweetId = routeSegments[1]
-    val authorId = routeSegments[2].substringBefore('?')
-    
-    if (tweetId.isBlank() || authorId.isBlank()) {
-        Timber.tag("DeepLink").w("Invalid deep link: tweetId or authorId is blank")
-        return null
-    }
-    
-    return NavTweet.DeepLink(tweetId, authorId)
+    val appLinkData = intent.data ?: return null
+    return deepLinkDestination(appLinkData.pathSegments, appLinkData.fragment)
 }
 
 @HiltViewModel

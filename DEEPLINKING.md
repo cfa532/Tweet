@@ -45,6 +45,10 @@ Normal domain navigation stays in history mode. Only the separate
 Comment shares append `?fromComment=true&parentTweetId={mid}&parentAuthorId={mid}`
 (inside the hash fragment for the provider-IP format).
 
+A profile is shared as `https://{share domain}/#author/{userId}` (iOS
+`ProfileView`). Android opens it, and TweetWeb's `#/author/{userId}`, on the
+profile screen.
+
 ## Android implementation map
 
 - `app/build.gradle.kts` — release builds set `publicDeepLinkHost=dtweet.com`

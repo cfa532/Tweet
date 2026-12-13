@@ -5,6 +5,7 @@ import android.os.Bundle
 import androidx.navigation.NavType
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import timber.log.Timber
 import us.fireshare.tweet.datamodel.MediaItem
 import us.fireshare.tweet.datamodel.MimeiId
 
@@ -100,6 +101,50 @@ object TweetNavType {
 
         override fun serializeAsValue(value: MediaViewerParams): String {
             return Uri.encode(Json.encodeToString(value))
+        }
+    }
+}
+
+/**
+ * Supports the legacy /tweet/{tweetId}/{authorId} path, the fragment-form tweet
+ * share URL /#tweet/{tweetId}/{authorId}, and the profile share URL
+ * /#author/{userId} that iOS shares (TweetWeb writes it #/author/{userId}).
+ */
+internal fun deepLinkDestination(pathSegments: List<String>, fragment: String?): NavTweet? {
+    val routeSegments = if (pathSegments.firstOrNull() == "tweet") {
+        pathSegments
+    } else {
+        fragment
+            ?.split("/")
+            ?.filter { it.isNotEmpty() }
+            .orEmpty()
+    }
+
+    when (routeSegments.firstOrNull()) {
+        "tweet" -> {
+            if (routeSegments.size < 3) {
+                Timber.tag("DeepLink").w("Invalid deep link format: expected tweet route with at least 3 segments")
+                return null
+            }
+            val tweetId = routeSegments[1]
+            val authorId = routeSegments[2].substringBefore('?')
+            if (tweetId.isBlank() || authorId.isBlank()) {
+                Timber.tag("DeepLink").w("Invalid deep link: tweetId or authorId is blank")
+                return null
+            }
+            return NavTweet.DeepLink(tweetId, authorId)
+        }
+        "author" -> {
+            val userId = routeSegments.getOrNull(1)?.substringBefore('?')
+            if (userId.isNullOrBlank()) {
+                Timber.tag("DeepLink").w("Invalid deep link: author route without a user id")
+                return null
+            }
+            return NavTweet.UserProfile(userId)
+        }
+        else -> {
+            Timber.tag("DeepLink").w("Invalid deep link format: unknown route '${routeSegments.firstOrNull()}'")
+            return null
         }
     }
 }
