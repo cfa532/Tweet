@@ -67,6 +67,7 @@ import us.fireshare.tweet.datamodel.UserContentType
 import us.fireshare.tweet.network.HproseClientPool
 import us.fireshare.tweet.network.UserSession
 import us.fireshare.tweet.service.MediaUploadService
+import us.fireshare.tweet.service.SystemNotificationManager
 import us.fireshare.tweet.utils.ErrorMessageUtils
 import us.fireshare.tweet.widget.Gadget
 import us.fireshare.tweet.widget.VideoManager
@@ -2534,6 +2535,10 @@ object HproseInstance {
      */
     suspend fun clearChatData() = withContext(Dispatchers.IO) {
         chatDatabase.clearAllTables()
+        // A shown chat notification names the sender and quotes the message.
+        SystemNotificationManager.clearNotification(
+            applicationContext, SystemNotificationManager.NOTIFICATION_ID_CHAT_MESSAGE
+        )
     }
 
     /**

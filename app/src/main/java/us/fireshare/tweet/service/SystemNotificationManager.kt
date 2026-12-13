@@ -23,7 +23,7 @@ object SystemNotificationManager {
     private const val DEFAULT_CHANNEL = "default"
     
     // Notification IDs
-    private const val NOTIFICATION_ID_CHAT_MESSAGE = 1001
+    const val NOTIFICATION_ID_CHAT_MESSAGE = 1001
     private const val NOTIFICATION_ID_SYSTEM_UPDATE = 1003
     
     /**

@@ -112,7 +112,7 @@ fun ChatListScreen(
         BadgeStateManager.clearBadge()
         
         // Clear system notifications when entering chat list
-        SystemNotificationManager.clearNotification(context, 1001)
+        SystemNotificationManager.clearNotification(context, SystemNotificationManager.NOTIFICATION_ID_CHAT_MESSAGE)
         
         // Set up callback to update badge when new messages are found
         viewModel.setOnNewMessageCallback { count ->

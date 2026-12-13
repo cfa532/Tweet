@@ -311,7 +311,7 @@ fun ChatScreen(
         BadgeStateManager.clearBadge()
         
         // Clear system notifications when entering chat screen
-        SystemNotificationManager.clearNotification(context, 1001)
+        SystemNotificationManager.clearNotification(context, SystemNotificationManager.NOTIFICATION_ID_CHAT_MESSAGE)
         
         // Assume user read new message when opening this chat screen.
         // Upon opening ChatBox, set new message flag to false in chatSession list.
