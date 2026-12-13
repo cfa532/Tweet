@@ -33,9 +33,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import timber.log.Timber
+import us.fireshare.tweet.HproseInstance
 import us.fireshare.tweet.datamodel.MimeiId
 import us.fireshare.tweet.datamodel.TW_CONST
 
@@ -316,4 +318,32 @@ fun UserListView(
             contentColor = MaterialTheme.colorScheme.primary
         )
     }
+}
+
+private const val USER_ROW_RESOLVE_TIMEOUT_MS = 15_000L
+
+/**
+ * Whether a follower or following row should be left out, as on iOS. A row is dropped when
+ * its user is on the reliability blacklist, or has not resolved within
+ * [USER_ROW_RESOLVE_TIMEOUT_MS] (a deleted user never resolves). The timeout is recorded as a
+ * failure, so the blacklist remembers the user on later visits.
+ *
+ * A row with [keep] set (the signed-in user follows that user) is never dropped, so it can
+ * still be unfollowed. Rows drop themselves rather than being filtered out of the list,
+ * because [UserListView] pages by the number of IDs it holds.
+ */
+@Composable
+fun rememberUserRowDropped(userId: MimeiId, isResolved: Boolean, keep: Boolean): Boolean {
+    // Saveable, so a dropped row does not spin again when it is scrolled back into view.
+    var dropped by rememberSaveable(userId) { mutableStateOf(false) }
+    LaunchedEffect(userId, keep) {
+        if (!keep && HproseInstance.isReliabilityBlacklistedUser(userId)) dropped = true
+    }
+    LaunchedEffect(userId, isResolved, keep) {
+        if (isResolved || keep || dropped) return@LaunchedEffect
+        delay(USER_ROW_RESOLVE_TIMEOUT_MS)
+        HproseInstance.recordReliabilityFailureUser(userId)
+        dropped = true
+    }
+    return dropped && !keep
 }

@@ -163,6 +163,10 @@ fun FollowingItem(
     val isLoading = user.username.isNullOrEmpty()
     val followings by appUserViewModel.followings.collectAsState()
 
+    // An unresolvable user the signed-in user does not follow (another user's list) is
+    // dropped; one they follow stays below with its id, so it can be unfollowed.
+    if (rememberUserRowDropped(userId, isResolved = !isLoading, keep = userId in followings)) return
+
     if (isLoading && userId !in followings) {
         HorizontalDivider(
             modifier = Modifier.padding(vertical = 1.dp),
