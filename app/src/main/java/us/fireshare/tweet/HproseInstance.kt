@@ -5034,19 +5034,20 @@ object HproseInstance {
             }
         }
         val saved = response["saved"] as? Boolean ?: wanted
-        // Every later server read of this tweet carries the confirmed state, even one
-        // from a node whose copy of the viewer's account has not caught up yet.
+        val result = updatedTweet ?: if (updatedUserData != null) {
+            optimisticSavedTweetResult(tweet, list, saved)
+        } else {
+            throw IllegalStateException("$entry did not confirm the saved-list change")
+        }
+        // Recorded only after the reply confirmed the change. Every later server read
+        // of this tweet carries the confirmed state, even one from a node whose copy
+        // of the viewer's account has not caught up yet.
         Tweet.recordConfirmedSavedFlag(
             actingUser.mid,
             tweet.mid,
             if (list == SavedTweetList.FAVORITES) 0 else 1,
             saved
         )
-        val result = updatedTweet ?: if (updatedUserData != null) {
-            optimisticSavedTweetResult(tweet, list, saved)
-        } else {
-            throw IllegalStateException("$entry did not confirm the saved-list change")
-        }
         Tweet.findInstance(tweet.mid)?.let { cached ->
             when (list) {
                 SavedTweetList.FAVORITES -> cached.favoriteOverride = saved
