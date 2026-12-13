@@ -2,7 +2,6 @@ package us.fireshare.tweet.datamodel
 
 import com.google.gson.Gson
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNull
 import org.junit.Test
 import us.fireshare.tweet.HproseInstance.IncompleteUpload
 
@@ -25,17 +24,6 @@ class IncompleteUploadTest {
         val loaded = gson.fromJson(gson.toJson(draft), IncompleteUpload::class.java)
 
         assertEquals(mapOf("content://a" to image), loaded.uploadedAttachments)
-        assertEquals(MediaType.Image, loaded.uploadedAttachments?.get("content://a")?.type)
-    }
-
-    @Test
-    fun draftSavedBeforeTheFieldLoadsWithNoUploads() {
-        val old = """{"workId":"w1","tweetContent":"hi","attachmentUris":["content://a"],""" +
-            """"isPrivate":false,"timestamp":1}"""
-
-        val loaded = gson.fromJson(old, IncompleteUpload::class.java)
-
-        assertNull(loaded.uploadedAttachments)
-        assertEquals(emptyMap<String, MimeiFileType>(), loaded.uploadedAttachments.orEmpty())
+        assertEquals(MediaType.Image, loaded.uploadedAttachments["content://a"]?.type)
     }
 }

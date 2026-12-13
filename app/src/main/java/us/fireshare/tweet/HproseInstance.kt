@@ -745,9 +745,8 @@ object HproseInstance {
         val authorId: String? = null,
         val requestId: String? = null,
         val errorDismissed: Boolean = false,
-        // Attachments already uploaded, by URI. Nullable: Gson leaves it null for
-        // drafts saved before this field existed.
-        val uploadedAttachments: Map<String, MimeiFileType>? = null
+        // Attachments already uploaded, by URI.
+        val uploadedAttachments: Map<String, MimeiFileType> = emptyMap()
     )
 
     suspend fun init(context: Context, onLocalStateReady: (suspend () -> Unit)? = null) {

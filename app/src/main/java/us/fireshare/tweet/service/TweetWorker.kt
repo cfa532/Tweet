@@ -238,7 +238,7 @@ class UploadTweetWorker @AssistedInject constructor(
                 // the work or in an earlier attempt of the same draft, are not sent again.
                 val workId = id.toString()
                 var uploaded = HproseInstance.getIncompleteUploads(applicationContext)
-                    .find { it.workId == workId }?.uploadedAttachments.orEmpty()
+                    .find { it.workId == workId }?.uploadedAttachments ?: emptyMap()
                 val attachments = mutableListOf<MimeiFileType>()
                 for ((index, uri) in attachmentUris.withIndex()) {
                     val attachment = uploaded[uri] ?: uploadAttachment(uri, author)?.also {
