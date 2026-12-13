@@ -30,6 +30,7 @@ import us.fireshare.tweet.datamodel.MimeiFileType
 import us.fireshare.tweet.datamodel.MimeiId
 import us.fireshare.tweet.datamodel.TW_CONST
 import us.fireshare.tweet.datamodel.Tweet
+import us.fireshare.tweet.datamodel.TweetCacheManager
 import us.fireshare.tweet.datamodel.User
 import us.fireshare.tweet.ui.components.WriteFailures
 
@@ -368,14 +369,23 @@ class FollowUserWorker @AssistedInject constructor(
                 Result.success(workDataOf("serverIsFollowing" to result))
             } else {
                 Timber.tag("FollowUserWorker").e("Follow operation returned null")
-                SystemNotificationManager.showFollowOperationFailedNotification(applicationContext, followedId)
+                notifyFailure(followedId, isFollowing)
                 Result.failure()
             }
         } catch (e: Exception) {
             Timber.tag("FollowUserWorker").e(e, "Error in doWork: ${e.message}")
             val followedId = inputData.getString("followedId") ?: ""
-            SystemNotificationManager.showFollowOperationFailedNotification(applicationContext, followedId)
+            notifyFailure(followedId, inputData.getBoolean("isFollowing", true))
             Result.failure()
         }
+    }
+
+    /** Names the user in the notification: name, then username, then id. */
+    private suspend fun notifyFailure(followedId: MimeiId, isFollowing: Boolean) {
+        val target = TweetCacheManager.getCachedUser(followedId)
+        val targetName = target?.name ?: target?.username ?: followedId
+        SystemNotificationManager.showFollowOperationFailedNotification(
+            applicationContext, followedId, targetName, isFollowing
+        )
     }
 }

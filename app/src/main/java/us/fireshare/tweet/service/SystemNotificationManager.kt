@@ -145,7 +145,9 @@ object SystemNotificationManager {
      */
     fun showFollowOperationFailedNotification(
         context: Context,
-        userId: String
+        userId: String,
+        userName: String,
+        isFollowing: Boolean
     ) {
         Timber.d("Attempting to show follow operation failed notification for user: $userId")
         
@@ -170,7 +172,13 @@ object SystemNotificationManager {
             
             val notification = NotificationCompat.Builder(context, DEFAULT_CHANNEL)
                 .setSmallIcon(R.drawable.ic_notice)
-                .setContentTitle(context.getString(R.string.follow_operation_failed))
+                .setContentTitle(
+                    context.getString(
+                        if (isFollowing) R.string.follow_failed_for_user
+                        else R.string.unfollow_failed_for_user,
+                        userName
+                    )
+                )
                 .setContentText(context.getString(R.string.follow_operation_failed_refresh_message))
                 .setPriority(NotificationCompat.PRIORITY_HIGH)
                 .setCategory(NotificationCompat.CATEGORY_ERROR)

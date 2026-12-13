@@ -126,7 +126,6 @@
     <string name="followings_at_username">Followings@%s</string>
     <string name="recommendation">Recommendation</string>
     <string name="update_following">Update following status</string>
-    <string name="follow_operation_failed">Follow operation failed. Please try again.</string>
     <string name="follow_failed_for_user">Could not follow %1$s. Please try again.</string>
     <string name="unfollow_failed_for_user">Could not unfollow %1$s. Please try again.</string>
     <string name="favorite_update_failed">Like update failed. Please try again.</string>
