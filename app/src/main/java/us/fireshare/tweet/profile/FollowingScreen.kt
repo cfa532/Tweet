@@ -124,7 +124,7 @@ fun FollowingScreen(
                 },
                 contentPadding = PaddingValues(bottom = 60.dp),
                 userItem = { followingUserId ->
-                    FollowingItem(
+                    FollowUserItem(
                         userId = followingUserId,
                         viewModel = if (followingUserId == appUser.mid) appUserViewModel
                         else hiltViewModel<UserViewModel, UserViewModel.UserViewModelFactory>(
@@ -141,8 +141,12 @@ fun FollowingScreen(
     }
 }
 
+/**
+ * One row of the followers or followings list. Both lists use it so a deleted user is handled
+ * the same way in each, as on iOS.
+ */
 @Composable
-fun FollowingItem(
+fun FollowUserItem(
     userId: MimeiId,
     viewModel: UserViewModel,
     appUserViewModel: UserViewModel
@@ -163,9 +167,9 @@ fun FollowingItem(
     val isLoading = user.username.isNullOrEmpty()
     val followings by appUserViewModel.followings.collectAsState()
 
-    // As on iOS: the placeholder shows until the user resolves or the row gives up. Then an
-    // unresolvable user the signed-in user does not follow (another user's list) is dropped,
-    // and one they follow stays below with its id, so it can be unfollowed.
+    // The placeholder shows until the user resolves or the row gives up. Then an unresolvable
+    // user the signed-in user does not follow is dropped, and one they follow stays below with
+    // its id, so it can be unfollowed.
     val keep = userId in followings
     val gaveUp = rememberUserRowGaveUp(userId, isResolved = !isLoading, keep = keep)
     if (gaveUp && !keep) return
