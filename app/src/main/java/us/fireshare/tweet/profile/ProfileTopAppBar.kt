@@ -1,5 +1,6 @@
 package us.fireshare.tweet.profile
 
+import android.content.Intent
 import android.os.SystemClock
 import android.text.format.DateFormat
 import androidx.compose.foundation.background
@@ -18,6 +19,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.MailOutline
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -53,6 +55,7 @@ import us.fireshare.tweet.R
 import us.fireshare.tweet.datamodel.User
 import us.fireshare.tweet.navigation.NavTweet
 import us.fireshare.tweet.navigation.requireAuthenticatedUser
+import us.fireshare.tweet.viewmodel.SHARE_DEEPLINK_DOMAIN
 import us.fireshare.tweet.viewmodel.UserViewModel
 import us.fireshare.tweet.viewmodel.collectUserAsState
 import us.fireshare.tweet.widget.AdvancedImageViewer
@@ -140,6 +143,21 @@ fun ProfileTopAppBar(viewModel: UserViewModel,
                             contentDescription = stringResource(R.string.message)
                         )
                     }
+                }
+                IconButton(onClick = {
+                    val send = Intent(Intent.ACTION_SEND).apply {
+                        type = "text/plain"
+                        putExtra(
+                            Intent.EXTRA_TEXT,
+                            profileShareText(user.mid, user.name, user.username, user.profile)
+                        )
+                    }
+                    context.startActivity(Intent.createChooser(send, null))
+                }) {
+                    Icon(
+                        imageVector = Icons.Default.Share,
+                        contentDescription = stringResource(R.string.share)
+                    )
                 }
             }
         )
@@ -281,4 +299,17 @@ fun ImageModalDialog(
             }
         }
     }
+}
+
+/**
+ * Display name (or @username) and bio, then the profile link
+ * `https://dtweet.com/#author/{userId}`, as iOS shares a profile. The link opens
+ * the profile in the app when it is installed, and in the web app otherwise.
+ */
+internal fun profileShareText(userId: String, name: String?, username: String?, bio: String?): String {
+    val title = name?.trim()?.takeIf { it.isNotEmpty() }
+        ?: username?.trim()?.takeIf { it.isNotEmpty() }?.let { "@$it" }
+    val header = listOfNotNull(title, bio?.trim()?.takeIf { it.isNotEmpty() }).joinToString("\n")
+    val link = "$SHARE_DEEPLINK_DOMAIN/#author/$userId"
+    return if (header.isEmpty()) link else "$header\n\n$link"
 }
