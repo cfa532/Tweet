@@ -45,6 +45,11 @@ class ZoomableVideoPlayerView(context: Context) : PlayerView(context) {
     private var zoomAnimator: ValueAnimator? = null
     private val itemListener = object : Player.Listener {
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) = resetZoom()
+
+        // Fullscreen playback must not let the device dim, sleep or lock.
+        override fun onIsPlayingChanged(isPlaying: Boolean) {
+            keepScreenOn = isPlaying
+        }
     }
 
     private val scaleDetector = ScaleGestureDetector(context,
@@ -138,6 +143,7 @@ class ZoomableVideoPlayerView(context: Context) : PlayerView(context) {
         getPlayer()?.removeListener(itemListener)
         super.setPlayer(player)
         player?.addListener(itemListener)
+        keepScreenOn = player?.isPlaying == true
         resetZoom()
     }
 
