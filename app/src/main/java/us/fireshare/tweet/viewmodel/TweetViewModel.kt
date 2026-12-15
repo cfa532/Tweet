@@ -294,7 +294,7 @@ class TweetViewModel @AssistedInject constructor(
          * Usually a tweet object has been well initialized in the tweet feed list.
          * However if invoked by Deeplink, the tweet object has to be initiated separately.
          * */
-        initialTweetLoad = if (tweetState.value.author == null && tweet.authorId.isNotEmpty()) {
+        initialTweetLoad = if (tweetState.value.author == null) {
             viewModelScope.async(Dispatchers.IO) {
                 // Render cached content before resolving the author or probing its node.
                 @Suppress("SENSELESS_COMPARISON")

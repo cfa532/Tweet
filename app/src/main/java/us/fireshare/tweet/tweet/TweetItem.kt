@@ -168,19 +168,6 @@ fun TweetItem(
 ) {
     val viewModel = rememberTweetRowViewModel(tweet)
 
-    // Saved-list rows stay actionable when the author profile is unavailable.
-    val isSavedList = context == "appUserBookmarks" || context == "appUserFavorites"
-    if (tweet.authorId.isEmpty()) {
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(stringResource(R.string.saved_tweet_unavailable), modifier = Modifier.weight(1f))
-            if (isSavedList && tweet.isBookmarked) BookmarkButton(viewModel)
-            if (isSavedList && tweet.isFavorite) LikeButton(viewModel)
-        }
-        return
-    }
     // Author profiles load independently of feed tweets. Keep the row while its
     // profile loads; the content observes author cache updates reactively.
 

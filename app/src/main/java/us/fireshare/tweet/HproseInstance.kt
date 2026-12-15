@@ -3119,9 +3119,8 @@ object HproseInstance {
      * cleared, then each row is stored at its absolute rank, so cached pages keep the
      * server's order.
      *
-     * Two things getUserTweetsByType does are left out. A "saved tweet unavailable" item is
-     * skipped: it is an in-memory placeholder there and is never cached. A saved comment's
-     * parent is not fetched; the visible list reads it when it reads the page from the server.
+     * Unlike getUserTweetsByType, a saved comment's parent is not fetched; the visible list
+     * reads it when it reads the page from the server.
      */
     suspend fun cacheSavedListPage(user: User, type: UserContentType, pageNumber: Int, pageSize: Int): CachedTweetPage {
         require(type == UserContentType.BOOKMARKS || type == UserContentType.FAVORITES) {
@@ -5163,18 +5162,10 @@ object HproseInstance {
             }
 
             response?.mapIndexed { rowIndex, tweetJson ->
-                // If the element is null, keep it as null
-                if (tweetJson == null) {
+                // A missing or unavailable tweet is not shown. Its slot stays null so the
+                // page keeps its size, which is how the list knows there are more pages.
+                if (tweetJson == null || tweetJson["savedTweetUnavailable"] == true) {
                     null
-                } else if (tweetJson["savedTweetUnavailable"] == true) {
-                    (tweetJson["mid"] as? String)?.let { mid ->
-                        Tweet(mid = mid, authorId = "").apply {
-                            if (user.mid == appUser.mid) {
-                                isFavorite = type == UserContentType.FAVORITES
-                                isBookmarked = type == UserContentType.BOOKMARKS
-                            }
-                        }
-                    }
                 } else {
                     // Try to decode the tweet
                     try {
