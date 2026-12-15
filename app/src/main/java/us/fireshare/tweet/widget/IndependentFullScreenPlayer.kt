@@ -2,12 +2,20 @@ package us.fireshare.tweet.widget
 
 import android.app.Activity
 import android.content.Context
+import android.graphics.Bitmap
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.view.PixelCopy
+import android.view.SurfaceView
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.LocalActivity
 import androidx.annotation.RequiresApi
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -35,7 +43,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
@@ -51,6 +62,7 @@ import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import androidx.navigation.NavBackStackEntry
 import androidx.navigation.NavController
+import kotlinx.coroutines.suspendCancellableCoroutine
 import timber.log.Timber
 import us.fireshare.tweet.R
 import us.fireshare.tweet.datamodel.MediaItem
@@ -66,7 +78,11 @@ import us.fireshare.tweet.tweet.RetweetButton
 import us.fireshare.tweet.tweet.ShareButton
 import us.fireshare.tweet.viewmodel.TweetFeedViewModel
 import us.fireshare.tweet.viewmodel.TweetViewModel
+import kotlin.coroutines.resume
 import kotlin.math.abs
+
+/** Same length as the iOS fullscreen push to the next video. */
+private const val NEXT_VIDEO_PUSH_MS = 500
 
 /**
  * Independent fullscreen video player that automatically progresses through videos in a tweet list.
@@ -185,7 +201,34 @@ fun IndependentFullScreenPlayer(
     
     // Reactively observe player changes via StateFlow instead of polling every 100ms
     val exoPlayer by FullScreenPlayerManager.playerFlow.collectAsState()
-    
+
+    // Push to the next video: the outgoing frame is frozen in an image that slides up
+    // while the video view, now showing the next video, slides in from below. One
+    // surface plays one video, so the outgoing page can only be a still copy.
+    var videoView by remember { mutableStateOf<ZoomableVideoPlayerView?>(null) }
+    var outgoingFrame by remember { mutableStateOf<ImageBitmap?>(null) }
+    val pushProgress = remember { Animatable(1f) }
+
+    LaunchedEffect(Unit) {
+        // Runs before the next player is created or claimed: once the outgoing player is
+        // released its frame can no longer be copied (PixelCopy reports no data).
+        FullScreenPlayerManager.setOnAdvancingToNext {
+            if (outgoingFrame == null) {
+                outgoingFrame = videoView?.copyDisplayedFrame()?.asImageBitmap()
+                pushProgress.snapTo(0f)
+            }
+        }
+    }
+
+    LaunchedEffect(exoPlayer) {
+        val player = exoPlayer ?: return@LaunchedEffect
+        if (outgoingFrame == null) return@LaunchedEffect
+        // Slow nodes can take seconds; the frozen frame stays until there is something to push in.
+        player.awaitRenderedFirstFrame()
+        pushProgress.animateTo(1f, tween(NEXT_VIDEO_PUSH_MS, easing = FastOutSlowInEasing))
+        outgoingFrame = null
+    }
+
     // Handle immersive mode and allow rotation during fullscreen
     LaunchedEffect(Unit) {
         activity?.let { act ->
@@ -251,13 +294,14 @@ fun IndependentFullScreenPlayer(
         AndroidView(
             modifier = Modifier
                 .fillMaxSize()
-                .graphicsLayer(
-                    scaleX = videoScale,
-                    scaleY = videoScale,
-                    translationY = videoOffset
-                ),
+                .graphicsLayer {
+                    scaleX = videoScale
+                    scaleY = videoScale
+                    val pushOffset = if (outgoingFrame != null) (1f - pushProgress.value) * size.height else 0f
+                    translationY = videoOffset + pushOffset
+                },
             factory = {
-                ZoomableVideoPlayerView(context).apply {
+                ZoomableVideoPlayerView(context).also { videoView = it }.apply {
                     useController = true
                     controllerAutoShow = false
                     resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
@@ -310,6 +354,17 @@ fun IndependentFullScreenPlayer(
             },
             onRelease = { it.player = null }
         )
+
+        outgoingFrame?.let { frame ->
+            Image(
+                bitmap = frame,
+                contentDescription = null,
+                contentScale = ContentScale.Fit,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer { translationY = -pushProgress.value * size.height }
+            )
+        }
         
         // Video information overlay
         val controlsAlpha by animateFloatAsState(
@@ -380,6 +435,29 @@ fun IndependentFullScreenPlayer(
             FullScreenPlayerManager.cleanup()
         }
     }
+}
+
+/** Copies the frame now on the video surface, or null when there is none to copy. */
+private suspend fun PlayerView.copyDisplayedFrame(): Bitmap? {
+    val surfaceView = videoSurfaceView as? SurfaceView ?: return null
+    if (surfaceView.width == 0 || surfaceView.height == 0 || !surfaceView.holder.surface.isValid) return null
+    val bitmap = Bitmap.createBitmap(surfaceView.width, surfaceView.height, Bitmap.Config.ARGB_8888)
+    return suspendCancellableCoroutine { continuation ->
+        PixelCopy.request(surfaceView, bitmap, { result ->
+            continuation.resume(if (result == PixelCopy.SUCCESS) bitmap else null)
+        }, Handler(Looper.getMainLooper()))
+    }
+}
+
+private suspend fun Player.awaitRenderedFirstFrame() = suspendCancellableCoroutine { continuation ->
+    val listener = object : Player.Listener {
+        override fun onRenderedFirstFrame() {
+            removeListener(this)
+            continuation.resume(Unit)
+        }
+    }
+    addListener(listener)
+    continuation.invokeOnCancellation { removeListener(listener) }
 }
 
 @Composable

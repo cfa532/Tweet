@@ -201,7 +201,10 @@ fun createExoPlayer(
                         Player.STATE_BUFFERING -> Unit
                         Player.STATE_IDLE -> Unit
                         Player.STATE_ENDED -> {
-                            // Auto-rewind when video ends - applies to all videos (fullscreen, MediaItemView, DetailView, etc.)
+                            // Auto-rewind when video ends (MediaItemView, DetailView, etc.). Not in
+                            // fullscreen: there the end moves on to the next video, and a rewind
+                            // showed the first frame just as the push transition copied the outgoing one.
+                            if (FullScreenPlayerManager.getCurrentPlayer() === this@apply) return
                             this@apply.seekTo(0)
                             this@apply.playWhenReady = false
                         }

@@ -43,8 +43,8 @@ object FullScreenPlayerManager {
     private var currentVideoIndex: Int = 0
     private var onVideoChanged: ((MimeiId, Int) -> Unit)? = null
     private var onPlayerStateChanged: ((PlayerState) -> Unit)? = null
+    private var onAdvancingToNext: (suspend () -> Unit)? = null
     private var applicationContext: Context? = null // Use Application context to avoid memory leaks
-    private var isManualNavigation: Boolean = false // Flag to prevent double progression when user manually skips
     private var autoAdvanceListener: Player.Listener? = null // Track listener to remove before adding new one
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private var warmedNextIndex: Int = -1
@@ -195,17 +195,20 @@ object FullScreenPlayerManager {
     fun playNextVideo() {
         val videoList = currentVideoList ?: return
         Timber.d("FullScreenPlayerManager - Playing next video, current index: $currentVideoIndex, total videos: ${videoList.size}")
-        
-        // Mark that this change was initiated by the user/gesture
-        isManualNavigation = true
-        
+
         if (currentVideoIndex < videoList.size - 1) {
             val nextIndex = currentVideoIndex + 1
             val (nextVideoMid, nextMediaType) = videoList[nextIndex]
             Timber.d("FullScreenPlayerManager - Moving from index $currentVideoIndex to $nextIndex, next video: $nextVideoMid, type: $nextMediaType")
             currentVideoIndex = nextIndex
             protectCurrentWindow()
-            scope.launch { playCurrentVideo() }
+            // The outgoing video is frozen for the push transition; its sound must stop too.
+            exoPlayer?.pause()
+            scope.launch {
+                // The outgoing player stays alive until the view has copied its frame.
+                onAdvancingToNext?.invoke()
+                playCurrentVideo()
+            }
         } else {
             // End of list - stop playing
             Timber.d("FullScreenPlayerManager - End of list, stopping playback")
@@ -219,10 +222,7 @@ object FullScreenPlayerManager {
     fun playPreviousVideo() {
         val videoList = currentVideoList ?: return
         Timber.d("FullScreenPlayerManager - Playing previous video, current index: $currentVideoIndex")
-        
-        // Mark that this change was initiated by the user/gesture
-        isManualNavigation = true
-        
+
         if (currentVideoIndex > 0) {
             currentVideoIndex--
         } else {
@@ -253,6 +253,14 @@ object FullScreenPlayerManager {
             return
         }
 
+        // Every request is recorded here, including one served by a claimed feed player.
+        // Recording only inside loadVideo left loadingVideoMid naming an older video after a
+        // claim, so going back to that video was ignored as a duplicate, and a slow load
+        // still in flight could replace the claimed video when it finished.
+        loadGeneration += 1
+        val generation = loadGeneration
+        loadingVideoMid = videoMid
+
         // 1. Claim a feed/preload player if one is already prepared for this video.
         VideoManager.takePlayerForFullScreen(videoMid)?.let { claimedPlayer ->
             Timber.d("FullScreenPlayerManager - Using prepared feed/preload player for $videoMid")
@@ -268,10 +276,22 @@ object FullScreenPlayerManager {
         val videoUrl = explicitUrl ?: HproseInstance.getMediaUrl(videoMid, baseUrl)
         if (videoUrl != null) {
             Timber.d("FullScreenPlayerManager - Loading video: $videoUrl, type: $mediaType")
-            loadVideo(videoMid, videoUrl, mediaType)
+            loadVideo(videoMid, videoUrl, mediaType, generation)
         } else {
             Timber.w("FullScreenPlayerManager - Could not generate video URL for attachment: $videoMid")
+            skipFailedVideo(videoMid)
         }
+    }
+
+    /**
+     * A video that cannot play (no address, player creation failed, or ExoPlayer gave up
+     * after its own load retries) moves the list on, as the end of a video does.
+     * Without this the list stopped on the dead video until the user swiped.
+     */
+    private fun skipFailedVideo(videoMid: MimeiId) {
+        if (getCurrentVideoMid() != videoMid) return
+        Timber.w("FullScreenPlayerManager - Skipping video that failed to play: $videoMid")
+        playNextVideo()
     }
 
     /**
@@ -347,7 +367,6 @@ object FullScreenPlayerManager {
 
         exoPlayer = newPlayer
         _playerFlow.value = newPlayer
-        isManualNavigation = false
 
         newPlayer.volume = 1f
         newPlayer.playWhenReady = true
@@ -415,11 +434,8 @@ object FullScreenPlayerManager {
     /**
      * Load a video into the player (creates a new ExoPlayer)
      */
-    private suspend fun loadVideo(videoMid: MimeiId, videoUrl: String, mediaType: MediaType) {
+    private suspend fun loadVideo(videoMid: MimeiId, videoUrl: String, mediaType: MediaType, generation: Int) {
         val ctx = applicationContext ?: return
-        loadGeneration += 1
-        val generation = loadGeneration
-        loadingVideoMid = videoMid
 
         try {
             // Resolve HLS URL to avoid trial-and-error (master.m3u8 → playlist.m3u8)
@@ -429,7 +445,7 @@ object FullScreenPlayerManager {
                 }
             } else null
 
-            if (generation != loadGeneration || loadingVideoMid != videoMid) {
+            if (generation != loadGeneration) {
                 Timber.d("FullScreenPlayerManager - Ignoring stale load completion for $videoMid")
                 return
             }
@@ -449,7 +465,7 @@ object FullScreenPlayerManager {
                 maxVideoBitrate = null
             )
 
-            if (generation != loadGeneration || loadingVideoMid != videoMid) {
+            if (generation != loadGeneration) {
                 newPlayer.release()
                 Timber.d("FullScreenPlayerManager - Released stale player for $videoMid")
                 return
@@ -461,6 +477,7 @@ object FullScreenPlayerManager {
             Timber.d("FullScreenPlayerManager - Video player created and ready, starting playback")
         } catch (e: Exception) {
             Timber.e("FullScreenPlayerManager - Error loading video: ${e.message}")
+            if (generation == loadGeneration) skipFailedVideo(videoMid)
         }
     }
 
@@ -482,13 +499,15 @@ object FullScreenPlayerManager {
                 Timber.d("FullScreenPlayerManager - Playback state changed: $playbackState")
                 when (playbackState) {
                     Player.STATE_ENDED -> {
-                        Timber.d("FullScreenPlayerManager - Video ended")
-                        if (!isManualNavigation) {
-                            Timber.d("FullScreenPlayerManager - Auto-playing next video after completion")
+                        // The list has already moved on when the user navigated while this
+                        // video was still loading or playing; advancing again would skip one.
+                        // Comparing the playing video with the list position replaces a flag
+                        // that stayed set when the next video failed to load.
+                        if (ownedFullScreenVideoMid == getCurrentVideoMid()) {
+                            Timber.d("FullScreenPlayerManager - Video ended, auto-playing next video")
                             playNextVideo()
                         } else {
-                            Timber.d("FullScreenPlayerManager - Manual navigation flag cleared after end")
-                            isManualNavigation = false
+                            Timber.d("FullScreenPlayerManager - Video ended while navigation is pending")
                         }
                     }
                     Player.STATE_READY -> {
@@ -505,6 +524,12 @@ object FullScreenPlayerManager {
                     Timber.w("FullScreenPlayerManager - Network playback issue: ${error.errorCodeName}")
                 } else {
                     Timber.e(error, "FullScreenPlayerManager - Player error: ${error.message}")
+                }
+                // ExoPlayer has exhausted its load retries. Decide after every listener has
+                // run: the HLS fallback listener may re-prepare this player with another URL.
+                val failedMid = ownedFullScreenVideoMid ?: return
+                scope.launch {
+                    if (exoPlayer === player && player.playerError != null) skipFailedVideo(failedMid)
                 }
             }
         }
@@ -575,6 +600,14 @@ object FullScreenPlayerManager {
     }
     
     /**
+     * Set callback run when the list moves on to the next video, before the next
+     * player replaces the outgoing one.
+     */
+    fun setOnAdvancingToNext(callback: suspend () -> Unit) {
+        onAdvancingToNext = callback
+    }
+
+    /**
      * Set callback for player state changes
      */
     fun setOnPlayerStateChanged(callback: (PlayerState) -> Unit) {
@@ -614,6 +647,7 @@ object FullScreenPlayerManager {
         applicationContext = null
         onVideoChanged = null
         onPlayerStateChanged = null
+        onAdvancingToNext = null
     }
     
     /**
