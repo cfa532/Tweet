@@ -516,4 +516,7 @@
     <string name="chat_history_load_failed">Couldn\'t load chat history. Please try again.</string>
     <string name="chat_delete_failed">Couldn\'t delete the chat. Please try again.</string>
     <string name="older_messages_load_failed">Couldn\'t load older messages. Pull down to try again.</string>
+    <string name="confirm_password_title">Enter your password</string>
+    <string name="confirm_password_message">Enter the password for @%1$s to keep posting and messaging on this device. A coming server update will need it.</string>
+    <string name="confirm_password_not_linked">Your password is correct, but the server could not link this account. Please try again later.</string>
 </resources>

@@ -486,4 +486,7 @@
     <string name="chat_history_load_failed">チャット履歴を読み込めませんでした。もう一度お試しください。</string>
     <string name="chat_delete_failed">チャットを削除できませんでした。もう一度お試しください。</string>
     <string name="older_messages_load_failed">以前のメッセージを読み込めませんでした。下に引いて再試行してください。</string>
+    <string name="confirm_password_title">パスワードを入力</string>
+    <string name="confirm_password_message">この端末で投稿とメッセージを続けるには、@%1$s のパスワードを入力してください。今後のサーバー更新で必要になります。</string>
+    <string name="confirm_password_not_linked">パスワードは正しいですが、サーバーがこのアカウントを連携できませんでした。後でもう一度お試しください。</string>
 </resources>

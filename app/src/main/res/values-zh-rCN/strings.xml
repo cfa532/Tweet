@@ -495,4 +495,7 @@
     <string name="chat_history_load_failed">无法加载聊天记录，请重试。</string>
     <string name="chat_delete_failed">无法删除聊天，请重试。</string>
     <string name="older_messages_load_failed">无法加载更早的消息，请下拉重试。</string>
+    <string name="confirm_password_title">请输入密码</string>
+    <string name="confirm_password_message">请输入 @%1$s 的密码，以便继续在此设备上发帖和收发消息。即将到来的服务器更新需要用到它。</string>
+    <string name="confirm_password_not_linked">密码正确，但服务器未能关联此账号。请稍后再试。</string>
 </resources>

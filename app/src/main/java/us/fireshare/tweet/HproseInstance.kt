@@ -2418,7 +2418,7 @@ object HproseInstance {
             "message_outgoing", "message_fetch", "message_conversations", "message_history",
             "message_delete"
             -> params["userid"] as? String
-            "add_tweet" -> jsonField(params["tweet"], "authorId")
+            "add_tweet", "retweet_comment" -> jsonField(params["tweet"], "authorId")
             "add_comment" -> jsonField(params["comment"], "authorId")
             "set_author_core_data" -> jsonField(params["user"], "mid")
             else -> null
@@ -2536,6 +2536,33 @@ object HproseInstance {
     fun clearOwnerIdentity() {
         UserSession.clearCredential(applicationContext)
         UserSession.clearAll()
+    }
+
+    /**
+     * Whether the signed-in account has nothing on this device to open a session
+     * with, on a root that checks sessions. The credential is saved only when the
+     * user types it, so an account that has stayed signed in since before sessions
+     * has none, and every write it makes goes out without one.
+     */
+    suspend fun needsPasswordForSession(): Boolean {
+        val user = appUser
+        if (user.isGuest() || user.username.isNullOrBlank()) return false
+        if (UserSession.loadCredential(applicationContext, user.mid) != null) return false
+        return nodeAdvertises(user) { it.userSessions }
+    }
+
+    /**
+     * Give the signed-in account a session without signing it out, which would
+     * empty its chats. Signing in checks the password before anything is
+     * registered with Leither. Returns the error to show, or null once the
+     * credential is saved.
+     */
+    suspend fun confirmPasswordForSession(password: String): String? {
+        val user = appUser
+        val (_, error) = login(user.username.orEmpty(), password, applicationContext)
+        if (error != null) return error
+        return if (UserSession.loadCredential(applicationContext, user.mid) != null) null
+        else applicationContext.getString(R.string.confirm_password_not_linked)
     }
 
     /**

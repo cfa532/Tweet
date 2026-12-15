@@ -483,4 +483,7 @@
     <string name="chat_history_load_failed">無法載入聊天記錄，請重試。</string>
     <string name="chat_delete_failed">無法刪除聊天，請重試。</string>
     <string name="older_messages_load_failed">無法載入較早的訊息，請下拉重試。</string>
+    <string name="confirm_password_title">請輸入密碼</string>
+    <string name="confirm_password_message">請輸入 @%1$s 的密碼，以便繼續在此裝置上發文和收發訊息。即將到來的伺服器更新需要用到它。</string>
+    <string name="confirm_password_not_linked">密碼正確，但伺服器未能連結此帳號。請稍後再試。</string>
 </resources>
