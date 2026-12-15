@@ -84,6 +84,9 @@ import kotlin.math.abs
 /** Same length as the iOS fullscreen push to the next video. */
 private const val NEXT_VIDEO_PUSH_MS = 500
 
+/** The old frame shrinks to this size as it is pushed up, as on iOS. */
+private const val OUTGOING_FRAME_END_SCALE = 0.8f
+
 /**
  * Independent fullscreen video player that automatically progresses through videos in a tweet list.
  * Uses the FullScreenPlayerManager singleton for video management.
@@ -362,7 +365,12 @@ fun IndependentFullScreenPlayer(
                 contentScale = ContentScale.Fit,
                 modifier = Modifier
                     .fillMaxSize()
-                    .graphicsLayer { translationY = -pushProgress.value * size.height }
+                    .graphicsLayer {
+                        val progress = pushProgress.value
+                        translationY = -progress * size.height
+                        scaleX = 1f - progress * (1f - OUTGOING_FRAME_END_SCALE)
+                        scaleY = scaleX
+                    }
             )
         }
         
