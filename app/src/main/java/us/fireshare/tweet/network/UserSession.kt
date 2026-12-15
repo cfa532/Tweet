@@ -163,4 +163,33 @@ object UserSession {
             null
         }
     }
+
+    /** An open session, and the Leither name that opened it and will open the next one. */
+    data class GuestSession(val sid: String, val name: String)
+
+    /**
+     * Sign in as the Leither user behind an account. Leither's names are shared by
+     * everything on the node, so an account whose username was taken there is known
+     * by its account id instead (see [guestRegister]). The id is tried first: the
+     * username may be someone else's, with the same password.
+     */
+    fun guestLogin(
+        service: HproseService, accountId: String, username: String, password: String
+    ): GuestSession? = listOf(accountId, username).firstNotNullOfOrNull { name ->
+        leitherLogin(service, name, password)?.let { GuestSession(it, name) }
+    }
+
+    /**
+     * Give an account that has no Leither user one, named by its username or, when
+     * that name is taken on this node, by its account id. Call it only after the
+     * node has accepted the password for this account: the name is claimed with
+     * whatever password is passed, and would then refuse the right one.
+     */
+    fun guestRegister(
+        service: HproseService, accountId: String, username: String, password: String
+    ): GuestSession? = listOf(username, accountId).firstNotNullOfOrNull { name ->
+        // Fails when the name is taken; the sign-in settles whether it is ours.
+        leitherRegister(service, name, password)
+        leitherLogin(service, name, password)?.let { GuestSession(it, name) }
+    }
 }

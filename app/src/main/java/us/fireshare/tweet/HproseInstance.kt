@@ -1641,10 +1641,10 @@ object HproseInstance {
                 val rootClient = if (rootUrl != null && sessionCapabilities?.userSessions == true) {
                     HproseClientPool.getWritableClient(rootUrl)
                 } else null
-                val sid = rootClient?.let { UserSession.leitherLogin(it, username, password) }
+                val guest = rootClient?.let { UserSession.guestLogin(it, userId, username, password) }
                 // A Leither session can only be resolved by the root that issued it.
-                val rawResponse = if (sid != null) {
-                    rootClient.runMApp<Map<String, Any>>(entry, loginParams + ("usersid" to sid))
+                val rawResponse = if (guest != null) {
+                    rootClient.runMApp<Map<String, Any>>(entry, loginParams + ("usersid" to guest.sid))
                 } else {
                     runStorageRead<Map<String, Any>>(user, entry, loginParams)
                 }
@@ -1661,11 +1661,16 @@ object HproseInstance {
                         }
                         // A verified legacy password lets the root bind the existing account.
                         if (rootClient != null && rootUrl != null) {
-                            val boundSid = sid ?: try {
-                                UserSession.leitherRegister(rootClient, username, password)
-                                UserSession.leitherLogin(rootClient, username, password)?.takeIf { legacySid ->
+                            val boundGuest = guest ?: try {
+                                // A replica may have answered above. Only the root knows
+                                // whether the account is already bound to a Leither user.
+                                val rootAccount = unwrapV2Response<Map<String, Any>>(
+                                    rootClient.runMApp<Map<String, Any>>(entry, loginParams)
+                                )?.get("user") as? Map<*, *>
+                                if (rootAccount == null || rootAccount["authUid"] != null) null
+                                else UserSession.guestRegister(rootClient, userId, username, password)?.takeIf { newGuest ->
                                     val bound = rootClient.runMApp<Map<String, Any>>(
-                                        entry, loginParams + ("usersid" to legacySid)
+                                        entry, loginParams + ("usersid" to newGuest.sid)
                                     )
                                     unwrapV2Response<Map<String, Any>>(bound)?.get("status") == "success"
                                 }
@@ -1675,9 +1680,9 @@ object HproseInstance {
                                 Timber.tag("Login").w(e, "Could not bind the legacy account on its root")
                                 null
                             }
-                            if (boundSid != null) {
-                                UserSession.storeCredential(applicationContext, userId, username, password)
-                                UserSession.rememberSession(userId, rootUrl, boundSid)
+                            if (boundGuest != null) {
+                                UserSession.storeCredential(applicationContext, userId, boundGuest.name, password)
+                                UserSession.rememberSession(userId, rootUrl, boundGuest.sid)
                             }
                         }
                         Timber.tag("Login").d("Login successful for user: ${user.username}")
