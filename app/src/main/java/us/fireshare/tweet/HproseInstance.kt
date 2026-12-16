@@ -1176,7 +1176,7 @@ object HproseInstance {
             // message_outgoing now writes both halves on a delegating backend —
             // the sender's copy, then the recipient's through a cross-node peer
             // call — so the window must cover two writes, not one.
-            val params = mutableMapOf<String, Any?>(
+            val params = mapOf<String, Any?>(
                 "aid" to appId,
                 "ver" to "last",
                 "version" to "v2",
@@ -1202,21 +1202,9 @@ object HproseInstance {
 
             try {
                 val senderUrl = appUser.writableUrl ?: appUser.resolveWritableUrl()
-                // Attach the caller's session (message_outgoing is an
-                // owner-checked entry), with one re-sign-in if it dropped.
-                val owner = params["userid"] as? String
-                if (owner != null && senderUrl != null) {
-                    userSession(owner, senderUrl, senderClient)?.let { params["usersid"] = it }
-                }
-                var response = senderClient.runMApp<Any>(entry, params)
-                if (owner != null && senderUrl != null && UserSession.isSessionInvalid(response)) {
-                    UserSession.discardSession(owner, senderUrl)
-                    userSession(owner, senderUrl, senderClient)?.let { renewed ->
-                        params["usersid"] = renewed
-                        response = senderClient.runMApp<Any>(entry, params)
-                    }
-                }
-                
+                    ?: throw IllegalStateException("Sender node could not be resolved")
+                val response = runWrite<Any>(senderUrl, senderClient, entry, params)
+
                 // Handle different response types
                 val isSuccess = when (response) {
                     is Boolean -> response
@@ -1939,21 +1927,15 @@ object HproseInstance {
         return null
     }
 
-    /** Follow the configured defaults from the root returned by register itself. */
+    /**
+     * Follow the configured defaults as the new account. [rootUrl] is where it was just
+     * registered, which is its root, and the only address its session is known under.
+     */
     private suspend fun autoFollowDefaultUsersAfterRegistration(
         registeredUserId: MimeiId,
-        registeredUserHostId: MimeiId
+        registeredUserHostId: MimeiId,
+        rootUrl: String
     ) {
-        val rootAddress = getHostIP(registeredUserHostId, v4Only = "false", usePool = false)
-        if (rootAddress.isNullOrBlank()) {
-            Timber.tag("registerUser").w("Could not resolve registered user's root host: $registeredUserHostId")
-            return
-        }
-        val rootUrl = if (rootAddress.startsWith("http://") || rootAddress.startsWith("https://")) {
-            rootAddress
-        } else {
-            "http://$rootAddress"
-        }
         val client = HproseClientPool.getWritableClient(rootUrl, TOGGLE_MUTATION_TIMEOUT_MS)
         if (client == null) {
             Timber.tag("registerUser").w("Could not create registered user's root client")
@@ -2029,7 +2011,6 @@ object HproseInstance {
             mid = appUser.mid,
             name = alias,
             username = username,
-            password = password,
             profile = profile,
             cloudDrivePort = cloudDrivePort,
             domainToShare = domainToShare
@@ -2059,14 +2040,14 @@ object HproseInstance {
                 return Pair(false, "This node does not accept new registrations")
             }
 
-            val usersid = if (capabilities.userSessions) {
-                // Login also handles a retry after Leither registration already succeeded.
-                UserSession.leitherRegister(registrationClient, username, password)
-                UserSession.leitherLogin(registrationClient, username, password)
-                    ?: return Pair(false, "Could not sign in to the registration node")
-            } else null
-            usersid?.let { params["usersid"] = it }
-            params["user"] = Json.encodeToString(if (usersid == null) newUser else newUser.copy(password = null))
+            // Leither keeps the password; the account is created with the session and
+            // stores none. Login also handles a retry after Leither registration
+            // already succeeded.
+            UserSession.leitherRegister(registrationClient, username, password)
+            val usersid = UserSession.leitherLogin(registrationClient, username, password)
+                ?: return Pair(false, applicationContext.getString(R.string.username_taken))
+            params["usersid"] = usersid
+            params["user"] = Json.encodeToString(newUser)
 
             val response = registrationClient.runMApp<Map<String, Any>>("register", params)
 
@@ -2092,7 +2073,7 @@ object HproseInstance {
 
                 // The new account writes with the session just opened for it,
                 // and the auto-follow below re-uses the credential.
-                if (usersid != null && registeredUserId != null) {
+                if (registeredUserId != null) {
                     UserSession.storeCredential(applicationContext, registeredUserId, username, password)
                     UserSession.rememberSession(registeredUserId, registrationUrl, usersid)
                 }
@@ -2101,7 +2082,8 @@ object HproseInstance {
                     CoroutineScope(Dispatchers.IO).launch {
                         autoFollowDefaultUsersAfterRegistration(
                             registeredUserId,
-                            registeredUserHostId
+                            registeredUserHostId,
+                            registrationUrl
                         )
                     }
                 } else {
@@ -2462,7 +2444,7 @@ object HproseInstance {
      * Every write to the signed-in user's own data passes through here: the
      * session is attached when the device holds the account's credential, and a
      * node that dropped the session ("Session invalid") gets one re-signed-in
-     * attempt before the failure is returned. Resolves the writable client the
+     * attempt. When no session can be opened the user is told to sign in again. Resolves the writable client the
      * same way requireWritableClient does.
      */
     private suspend fun <T : Any> runWrite(
@@ -2490,25 +2472,17 @@ object HproseInstance {
         params: Map<String, Any?>
     ): T? {
         val owner = ownedAccountKey(entry, params)
-        // Other owned writes are still accepted without a session, but the backend
-        // refuses moderation without one and answers only "Session invalid". Stop
-        // before sending and tell the admin how to get a session, as iOS does.
-        val requiresSession = entry == "admin_mutate_tweet"
         val sid = owner?.let { userSession(it, nodeUrl, client) }
-        if (requiresSession && sid == null) throw adminSessionRequired()
         val request = if (sid != null) params + ("usersid" to sid) else params
         val reply = client.runMApp<T>(entry, request)
         if (owner != null && UserSession.isSessionInvalid(reply)) {
             UserSession.discardSession(owner, nodeUrl)
             val renewed = userSession(owner, nodeUrl, client)
-            if (renewed != null) return client.runMApp<T>(entry, params + ("usersid" to renewed))
-            if (requiresSession) throw adminSessionRequired()
+                ?: throw IllegalStateException(applicationContext.getString(R.string.session_required))
+            return client.runMApp<T>(entry, params + ("usersid" to renewed))
         }
         return reply
     }
-
-    private fun adminSessionRequired() =
-        IllegalStateException(applicationContext.getString(R.string.admin_session_required))
 
     /**
      * Whether the node behind this user's writable route advertises a
