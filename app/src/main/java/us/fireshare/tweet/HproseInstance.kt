@@ -1366,8 +1366,10 @@ object HproseInstance {
             // Get raw response and unwrap v2 format (matching iOS implementation)
             // Reads the store message_fetch writes on the root node. Checking through
             // the read route would count unread messages on a replica that never
-            // receives them.
-            val rawResponse = messagingClient(appUser, forceResolve = false)?.runMApp<Any>(entry, params)
+            // receives them. Only the owner may see them, so it carries the session.
+            val rawResponse = messagingClient(appUser, forceResolve = false)?.let { client ->
+                appUser.writableUrl?.let { nodeUrl -> runWrite<Any>(nodeUrl, client, entry, params) }
+            }
             Timber.tag("checkNewMessages").d("Raw response type: ${rawResponse?.javaClass?.simpleName}, value: $rawResponse")
 
             // Handle v2 response format: {success: true, data: [...]} or direct array
@@ -2381,7 +2383,7 @@ object HproseInstance {
     // ------------------------------------------------------------------
 
     /**
-     * The account an entry writes to, for the entries where the backend checks
+     * The account an entry acts for, for the entries where the backend checks
      * that the caller owns it. Mirrors the requireOwner call sites in
      * TweetBackendApp; null for every other entry.
      */
@@ -2402,8 +2404,8 @@ object HproseInstance {
             -> params["appuserid"] as? String
             "delete_tweet", "admin_mutate_tweet", "toggle_following", "toggle_bookmark", "block_user",
             "remove_blacklisted_relationship", "set_user_avatar", "delete_account",
-            "message_outgoing", "message_fetch", "message_conversations", "message_history",
-            "message_delete"
+            "message_outgoing", "message_check", "message_fetch", "message_conversations",
+            "message_history", "message_delete"
             -> params["userid"] as? String
             "add_tweet", "retweet_comment" -> jsonField(params["tweet"], "authorId")
             "add_comment" -> jsonField(params["comment"], "authorId")
