@@ -62,4 +62,5 @@
 | Document | Description |
 | -------- | ----------- |
 | [ENGINEERING_NOTES.md](./ENGINEERING_NOTES.md) | Consolidated engineering context from historical fix/optimization notes |
+| [DELETION_PROPAGATION_MEMO.md](./DELETION_PROPAGATION_MEMO.md) | Why deletions stay on the home server, and what spreading them would take |
 
