@@ -477,14 +477,19 @@ object HproseInstance {
         params: Map<*, *>,
         requiredFormat: String? = null,
         timeoutMillis: Int = 30_000
-    ): T? = storageCompatibleReadRoute(owner, params, requiredFormat, timeoutMillis)
-        .service.runMApp(entry, params)
+    ): T? = runStorageReadFrom<T>(owner, entry, params, requiredFormat, timeoutMillis).first
 
     /**
      * [runStorageRead] that also reports which node answered, for callers that record
      * it as [Tweet.readNodeUrl]. The node is the one the read actually used, which is
      * not always the owner's route: a node that cannot decode the object graph falls
      * back to the owner's root host.
+     *
+     * The signed-in user's own posts are read from their root with their session: the
+     * backend gives a private post to nobody else, and a session counts only on the root.
+     * A failed call looks up the root's address again for the retry. The address is dropped,
+     * and the retry takes the ordinary route, only when the root cannot be reached: an upload
+     * under way needs it for its session.
      */
     private suspend fun <T> runStorageReadFrom(
         owner: User,
@@ -493,6 +498,20 @@ object HproseInstance {
         requiredFormat: String? = null,
         timeoutMillis: Int = 30_000
     ): Pair<T?, String> {
+        val ownRoot = if (ownedAccountKey(entry, params) == owner.mid) {
+            owner.writableUrl ?: owner.resolveWritableUrl()
+        } else null
+        if (ownRoot != null) {
+            try {
+                val service = storageCompatibleRequestedService(ownRoot, owner, params, requiredFormat, timeoutMillis)
+                return runWithSession<T>(ownRoot, service, entry, params) to normalizedServerBaseUrl(ownRoot)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (owner.resolveWritableUrl() == null) owner.writableUrl = null
+                throw e
+            }
+        }
         val route = storageCompatibleReadRoute(owner, params, requiredFormat, timeoutMillis)
         return route.service.runMApp<T>(entry, params) to route.baseUrl
     }
@@ -1203,7 +1222,7 @@ object HproseInstance {
             try {
                 val senderUrl = appUser.writableUrl ?: appUser.resolveWritableUrl()
                     ?: throw IllegalStateException("Sender node could not be resolved")
-                val response = runWrite<Any>(senderUrl, senderClient, entry, params)
+                val response = runWithSession<Any>(senderUrl, senderClient, entry, params)
 
                 // Handle different response types
                 val isSuccess = when (response) {
@@ -1368,7 +1387,7 @@ object HproseInstance {
             // the read route would count unread messages on a replica that never
             // receives them. Only the owner may see them, so it carries the session.
             val rawResponse = messagingClient(appUser, forceResolve = false)?.let { client ->
-                appUser.writableUrl?.let { nodeUrl -> runWrite<Any>(nodeUrl, client, entry, params) }
+                appUser.writableUrl?.let { nodeUrl -> runWithSession<Any>(nodeUrl, client, entry, params) }
             }
             Timber.tag("checkNewMessages").d("Raw response type: ${rawResponse?.javaClass?.simpleName}, value: $rawResponse")
 
@@ -1952,7 +1971,7 @@ object HproseInstance {
                     Timber.tag("registerUser").w("Default user $alphaId has no root host; skipping")
                     continue
                 }
-                val raw = runWrite<Any>(
+                val raw = runWithSession<Any>(
                     rootUrl, client, "toggle_following",
                     mapOf(
                         "aid" to appId,
@@ -2207,7 +2226,7 @@ object HproseInstance {
                 "migrate" to rpcBool(migrating),
                 "user" to Json.encodeToString(updatedUser)
             )
-            val response = runWrite<Map<String, Any>>(source.baseUrl, source.service, entry, params)
+            val response = runWithSession<Map<String, Any>>(source.baseUrl, source.service, entry, params)
 
             if (response == null) {
                 Timber.tag("updateUserCore").e("Profile update failed: No response from server")
@@ -2385,7 +2404,8 @@ object HproseInstance {
     /**
      * The account an entry acts for, for the entries where the backend checks
      * that the caller owns it. Mirrors the requireOwner call sites in
-     * TweetBackendApp; null for every other entry.
+     * TweetBackendApp; null for every other entry. A read of posts acts for the
+     * viewer, who is given their own private posts.
      */
     private fun ownedAccountKey(entry: String, params: Map<*, *>): String? {
         fun jsonField(raw: Any?, key: String): String? {
@@ -2400,7 +2420,9 @@ object HproseInstance {
         }
         return when (entry) {
             "update_tweet", "toggle_tweet_privacy", "toggle_pinned_tweet", "delete_comment",
-            "toggle_favorite", "retweet_added", "retweet_removed"
+            "toggle_favorite", "retweet_added", "retweet_removed",
+            "get_tweet", "refresh_tweet", "get_comments", "get_tweets_by_user", "get_pinned_tweets",
+            "get_user_meta"
             -> params["appuserid"] as? String
             "delete_tweet", "admin_mutate_tweet", "toggle_following", "toggle_bookmark", "block_user",
             "remove_blacklisted_relationship", "set_user_avatar", "delete_account",
@@ -2443,10 +2465,8 @@ object HproseInstance {
     }
 
     /**
-     * Every write to the signed-in user's own data passes through here: the
-     * session is attached when the device holds the account's credential, and a
-     * node that dropped the session ("Session invalid") gets one re-signed-in
-     * attempt. When no session can be opened the user is told to sign in again. Resolves the writable client the
+     * Every write to the signed-in user's own data passes through here, with
+     * their session (see [runWithSession]). Resolves the writable client the
      * same way requireWritableClient does.
      */
     private suspend fun <T : Any> runWrite(
@@ -2464,14 +2484,20 @@ object HproseInstance {
         else HproseClientPool.getWritableClient(nodeUrl, timeoutMillis))
             ?: throw IllegalStateException("$operation failed: writable client not available for $nodeUrl")
 
-        return runWrite(nodeUrl, client, entry, params)
+        return runWithSession(nodeUrl, client, entry, params)
     }
 
-    private suspend fun <T : Any> runWrite(
+    /**
+     * Calls an entry with the caller's session. The session is attached when the
+     * device holds the account's credential, and a node that dropped the session
+     * ("Session invalid") gets one re-signed-in attempt. When no session can be
+     * opened the user is told to sign in again.
+     */
+    private suspend fun <T> runWithSession(
         nodeUrl: String,
         client: HproseService,
         entry: String,
-        params: Map<String, Any?>
+        params: Map<*, *>
     ): T? {
         val owner = ownedAccountKey(entry, params)
         val sid = owner?.let { userSession(it, nodeUrl, client) }
@@ -4227,16 +4253,20 @@ object HproseInstance {
             )
             var refreshedFrom: String? = null
             val rawResponse = try {
-                val baseUrl = UserRoutes.readRoute(authorForApi.mid) ?: authorForApi.baseUrl
-                    ?: throw IllegalStateException("No refresh route for $authorId")
-                refreshedFrom = normalizedServerBaseUrl(baseUrl)
-                storageCompatibleRequestedService(
-                    baseUrl,
-                    authorForApi,
-                    params,
-                    Tweet.findInstance(tweetId)?.storageFormat
-                        ?: TweetCacheManager.getCachedTweet(tweetId)?.storageFormat
-                ).runMApp<Map<String, Any>>(entry, params)
+                val requiredFormat = Tweet.findInstance(tweetId)?.storageFormat
+                    ?: TweetCacheManager.getCachedTweet(tweetId)?.storageFormat
+                if (authorId == appUser.mid) {
+                    // The user's own post is read from their root, which has nothing to refresh from.
+                    val (raw, servedBy) = runStorageReadFrom<Map<String, Any>>(authorForApi, entry, params, requiredFormat)
+                    refreshedFrom = servedBy
+                    raw
+                } else {
+                    val baseUrl = UserRoutes.readRoute(authorForApi.mid) ?: authorForApi.baseUrl
+                        ?: throw IllegalStateException("No refresh route for $authorId")
+                    refreshedFrom = normalizedServerBaseUrl(baseUrl)
+                    storageCompatibleRequestedService(baseUrl, authorForApi, params, requiredFormat)
+                        .runMApp<Map<String, Any>>(entry, params)
+                }
             } catch (e: Exception) {
                 Timber.tag("refreshTweet").e(e, "Exception calling runMApp for refresh_tweet, tweetId: $tweetId, authorId: $authorId")
                 throw e
@@ -5048,7 +5078,7 @@ object HproseInstance {
 
         val client = HproseClientPool.getWritableClient(nodeUrl, SAVED_TWEET_MUTATION_TIMEOUT_MS)
             ?: throw IllegalStateException("$entry failed: writable client not available for $nodeUrl")
-        val rawResponse = runWrite<Map<String, Any>>(nodeUrl, client, entry, params)
+        val rawResponse = runWithSession<Map<String, Any>>(nodeUrl, client, entry, params)
         val response = unwrapV2Response<Map<String, Any>>(rawResponse)
             ?: throw IllegalStateException("$entry returned invalid data")
         writeRouteAuthor?.let { adoptWriteRouteForReads(it, entry) }
@@ -5459,12 +5489,8 @@ object HproseInstance {
                 "pn" to pageNumber,
                 "ps" to pageSize
             )
-            val raw = storageCompatibleRequestedService(
-                readNodeUrl,
-                owner,
-                params,
-                tweet.storageFormat
-            ).runMApp<Any>("get_comments", params)
+            val service = storageCompatibleRequestedService(readNodeUrl, owner, params, tweet.storageFormat)
+            val raw = runWithSession<Any>(readNodeUrl, service, "get_comments", params)
             val response = checkNotNull(unwrapV2Response<List<Map<String, Any>?>>(raw)) {
                 "Invalid comments response"
             }
