@@ -67,6 +67,8 @@ import us.fireshare.tweet.datamodel.UserContentType
 import us.fireshare.tweet.network.HproseClientPool
 import us.fireshare.tweet.network.UserSession
 import us.fireshare.tweet.service.MediaUploadService
+import us.fireshare.tweet.service.UploadDeadline
+import us.fireshare.tweet.service.runUploadAware
 import us.fireshare.tweet.service.SystemNotificationManager
 import us.fireshare.tweet.utils.ErrorMessageUtils
 import us.fireshare.tweet.widget.Gadget
@@ -230,8 +232,7 @@ object NodePool {
 object HproseInstance {
     private const val RESYNC_USER_TIMEOUT_MS = 300_000
     private const val MIGRATION_TIMEOUT_MS = 60_000
-    private const val ADD_TWEET_TIMEOUT_MS = 60_000
-    private const val ADD_TWEET_EXTENDED_TIMEOUT_MS = 180_000
+    private const val ADD_QUOTE_TIMEOUT_MS = 180_000
     private const val DELETE_ACCOUNT_TIMEOUT_MS = 300_000
     private const val TOGGLE_MUTATION_TIMEOUT_MS = 60_000
     private const val RETWEET_COUNT_ATTEMPTS = 2
@@ -1955,7 +1956,8 @@ object HproseInstance {
     private suspend fun autoFollowDefaultUsersAfterRegistration(
         registeredUserId: MimeiId,
         registeredUserHostId: MimeiId,
-        rootUrl: String
+        rootUrl: String,
+        usersid: String
     ) {
         val client = HproseClientPool.getWritableClient(rootUrl, TOGGLE_MUTATION_TIMEOUT_MS)
         if (client == null) {
@@ -1963,22 +1965,32 @@ object HproseInstance {
             return
         }
 
-        for (alphaId in getAlphaIds()) {
+        // Admin is app-specific. The registration node resolves its ID and
+        // handles target routing without waiting for client-side discovery.
+        val targets = linkedSetOf<MimeiId>()
+        try {
+            val reply = client.runMApp<Any>("get_userid", mapOf(
+                "aid" to appId, "ver" to "last", "version" to "v2", "username" to "admin"
+            ))
+            val admin = unwrapV2Response<String>(reply)
+            if (!admin.isNullOrBlank()) targets.add(admin)
+            else Timber.tag("registerUser").w("No ID returned for @admin")
+        } catch (e: Exception) {
+            Timber.tag("registerUser").w(e, "Could not resolve @admin")
+        }
+        targets.addAll(getAlphaIds())
+
+        for (target in targets) {
+            if (target.isBlank() || target == registeredUserId) continue
             try {
-                val target = fetchUser(alphaId)
-                val targetHostId = target?.hostIds?.firstOrNull()
-                if (targetHostId.isNullOrBlank()) {
-                    Timber.tag("registerUser").w("Default user $alphaId has no root host; skipping")
-                    continue
-                }
                 val raw = runWithSession<Any>(
                     rootUrl, client, "toggle_following",
                     mapOf(
                         "aid" to appId,
                         "ver" to "last",
                         "version" to "v2",
-                        "followingid" to alphaId,
-                        "followingid_hostid" to targetHostId,
+                        "usersid" to usersid,
+                        "followingid" to target,
                         "isfollowing" to rpcBool(true),
                         "userid" to registeredUserId,
                         "userid_hostid" to registeredUserHostId
@@ -1988,10 +2000,10 @@ object HproseInstance {
                 val isFollowing = result?.get("isFollowing") as? Boolean
                     ?: (unwrapV2Response<Boolean>(raw, logErrors = false))
                 if (isFollowing != true) {
-                    Timber.tag("registerUser").w("Unexpected default-follow response for $alphaId: $raw")
+                    Timber.tag("registerUser").w("Unexpected default-follow response for $target: $raw")
                 }
             } catch (e: Exception) {
-                Timber.tag("registerUser").e(e, "Failed to follow default user $alphaId")
+                Timber.tag("registerUser").e(e, "Failed to follow default user $target")
             }
         }
     }
@@ -2100,18 +2112,19 @@ object HproseInstance {
                 }
 
                 if (registeredUserId != null && !registeredUserHostId.isNullOrBlank()) {
-                    CoroutineScope(Dispatchers.IO).launch {
+                    // Complete onboarding before the first login loads the following list.
+                    withContext(Dispatchers.IO) {
                         autoFollowDefaultUsersAfterRegistration(
                             registeredUserId,
                             registeredUserHostId,
-                            registrationUrl
+                            registrationUrl,
+                            usersid
                         )
                     }
                 } else {
                     Timber.tag("registerUser").w("Registration response has no user.mid or user.hostIds[0]; skipping default follow")
                 }
 
-                // Return success immediately without waiting for follow operations
                 return Pair(true, null)
             } else if (success == false) {
                 // Error response - extract error message (like iOS does)
@@ -2455,9 +2468,13 @@ object HproseInstance {
         return try {
             val capabilities = storageCapabilities(nodeUrl, mapOf("aid" to appId, "ver" to "last"))
             if (!capabilities.userSessions) return null
-            val sid = UserSession.leitherLogin(client, credential.first, credential.second) ?: return null
+            val sid = kotlinx.coroutines.runInterruptible(Dispatchers.IO) {
+                UserSession.leitherLogin(client, credential.first, credential.second)
+            } ?: return null
             UserSession.rememberSession(accountId, nodeUrl, sid)
             sid
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
         } catch (e: Exception) {
             Timber.tag("UserSession").w(e, "session probe failed; writing without a session")
             null
@@ -2502,12 +2519,12 @@ object HproseInstance {
         val owner = ownedAccountKey(entry, params)
         val sid = owner?.let { userSession(it, nodeUrl, client) }
         val request = if (sid != null) params + ("usersid" to sid) else params
-        val reply = client.runMApp<T>(entry, request)
+        val reply = client.runUploadAware<T>(entry, request)
         if (owner != null && UserSession.isSessionInvalid(reply)) {
             UserSession.discardSession(owner, nodeUrl)
             val renewed = userSession(owner, nodeUrl, client)
                 ?: throw IllegalStateException(applicationContext.getString(R.string.session_required))
-            return client.runMApp<T>(entry, params + ("usersid" to renewed))
+            return client.runUploadAware<T>(entry, params + ("usersid" to renewed))
         }
         return reply
     }
@@ -4623,7 +4640,9 @@ object HproseInstance {
         }
     }
 
-    suspend fun submitTweet(tweet: Tweet, requestId: String, quotedCommentId: MimeiId? = null): Tweet {
+    internal suspend fun submitTweet(
+        tweet: Tweet, requestId: String, quotedCommentId: MimeiId? = null, post: UploadDeadline? = null
+    ): Tweet {
         check(isOnline.value) { "No network connection" }
         val entry = if (quotedCommentId == null) "add_tweet" else "retweet_comment"
         val payload = Json.encodeToJsonElement(Tweet.serializer(), tweet).jsonObject
@@ -4644,13 +4663,13 @@ object HproseInstance {
             "originalauthorhostid" to originalAuthorHost.orEmpty(),
             "requestid" to "tw-$requestId"
         )
-        // Attaching media can take longer while the root commits the tweet and author references.
-        val timeout = if (tweet.originalTweetId == null && tweet.attachments.isNullOrEmpty()) {
-            ADD_TWEET_TIMEOUT_MS
+        val reply = if (post != null) {
+            post.stage(UploadDeadline.JSON_MS) {
+                runWrite<Map<String, Any>>(appUser, "uploadTweet", entry, params, UploadDeadline.JSON_MS)
+            }
         } else {
-            ADD_TWEET_EXTENDED_TIMEOUT_MS
+            runWrite<Map<String, Any>>(appUser, "uploadTweet", entry, params, ADD_QUOTE_TIMEOUT_MS)
         }
-        val reply = runWrite<Map<String, Any>>(appUser, "uploadTweet", entry, params, timeout)
         val response = unwrapV2Response<Map<String, Any>>(reply)
         val newTweetId = response?.get("mid") as? String ?: run {
             val message = reply?.get("message") as? String
@@ -4699,18 +4718,24 @@ object HproseInstance {
             TweetNotificationCenter.post(TweetEvent.TweetUploaded(updatedTweet))
         }
 
-        try {
-            val refreshedUser = fetchUser(appUser.mid, appUser.baseUrl, maxRetries = 1, forceRefresh = true)
-            if (refreshedUser != null && !refreshedUser.isGuest()) {
-                User.updateUserInstance(refreshedUser, true)
-                appUser = getInstance(refreshedUser.mid)
-                TweetNotificationCenter.post(TweetEvent.UserDataUpdated(appUser))
+        // A confirmed post must not wait for a second network round trip.
+        val author = appUser
+        suspend fun refreshAuthor() {
+            try {
+                val refreshedUser = fetchUser(author.mid, author.baseUrl, maxRetries = 1, forceRefresh = true)
+                if (refreshedUser != null && !refreshedUser.isGuest() && appUser.mid == author.mid) {
+                    User.updateUserInstance(refreshedUser, true)
+                    appUser = getInstance(refreshedUser.mid)
+                    TweetNotificationCenter.post(TweetEvent.UserDataUpdated(appUser))
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Timber.tag("uploadTweet").w(e, "Failed to refresh appUser after upload")
             }
-        } catch (e: kotlinx.coroutines.CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            Timber.tag("uploadTweet").w(e, "Failed to refresh appUser after upload")
         }
+        if (post == null) refreshAuthor()
+        else TweetApplication.applicationScope.launch(Dispatchers.IO) { refreshAuthor() }
 
         Timber.tag("uploadTweet").d("Tweet uploaded: $newTweetId")
         return updatedTweet

@@ -7,6 +7,8 @@ import io.ktor.client.request.get
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.HttpStatusCode
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import us.fireshare.tweet.service.UploadDeadline
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.MultipartBody
@@ -107,7 +109,11 @@ class ZipUploadService(
                 .post(requestBody)
                 .build()
 
-            val uploadResponseText = zipUploadClient.newCall(request).execute().use { response ->
+            val call = zipUploadClient.newCall(request)
+            currentCoroutineContext()[UploadDeadline]?.let {
+                call.timeout().timeout(it.remainingMillis(), TimeUnit.MILLISECONDS)
+            }
+            val uploadResponseText = call.execute().use { response ->
                 Timber.tag(TAG).d("Upload completed, response status: ${response.code} ${response.message}")
 
                 if (!response.isSuccessful) {

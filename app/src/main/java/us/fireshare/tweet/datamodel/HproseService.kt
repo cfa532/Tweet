@@ -7,6 +7,8 @@ interface ScorePair {
 
 interface HproseService {
     fun<T> runMApp(entry: String, request: Map<*, *>, args: List<ByteArray?> = emptyList()): T?
+    // Hprose consumes the final settings argument locally before serialization.
+    fun<T> runMApp(entry: String, request: Map<*, *>, args: List<ByteArray?>, settings: hprose.common.InvokeSettings): T?
     fun getVarByContext(sid: String, context: String, mapOpt: Map<String, String>? = null): String
     fun login(ppt: String): Map<String, String>
 

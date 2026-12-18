@@ -16,6 +16,8 @@ import io.ktor.client.request.get
 import io.ktor.http.HttpStatusCode
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import timber.log.Timber
@@ -50,6 +52,22 @@ class MediaUploadService(
         private const val TAG = "MediaUploadService"
         private const val PROGRESSIVE_VIDEO_THRESHOLD_BYTES = 50L * 1024L * 1024L
         private const val UPLOAD_IPFS_TIMEOUT_MS = 120_000
+        private const val MIB = 1024L * 1024L
+        private const val MAX_CHUNK_TIMEOUT_MS = 240_000
+
+        // Same whole-minute tiers as iOS. Files above 100 MiB share the top
+        // tier without changing the picker limit. Older receipts may omit size.
+        internal fun attachmentTimeoutMillis(bytes: Long?): Int {
+            val minutes = when {
+                bytes == null -> 4
+                bytes <= MIB -> 1
+                bytes <= 5 * MIB -> ((bytes + MIB - 1) / MIB).toInt()
+                bytes <= 20 * MIB -> 6
+                bytes <= 50 * MIB -> 8
+                else -> 10
+            }
+            return minutes * 60_000
+        }
     }
 
     private data class NormalizedVideo(
@@ -461,6 +479,7 @@ class MediaUploadService(
         referenceId: MimeiId?,
         mediaType: MediaType
     ): MimeiFileType? {
+        currentCoroutineContext().ensureActive()
         // Resolve writableUrl before using writableClient (with retry)
         var resolvedUrl: String? = null
         var lastError: String?
@@ -501,12 +520,13 @@ class MediaUploadService(
                 Timber.tag(TAG).d("Input stream opened, starting upload loop...")
                 var chunkCount = 0
                 while (stream.read(buffer).also { byteRead = it } != -1) {
+                    currentCoroutineContext().ensureActive()
                     chunkCount++
                     if (chunkCount % 10 == 0) {
                         Timber.tag(TAG).d("Upload progress: $chunkCount chunks, ${offset / 1024}KB uploaded")
                     }
                     val chunk = if (byteRead == buffer.size) buffer else buffer.copyOf(byteRead)
-                    val handle = writableClient.runMApp<String>("upload_ipfs", request, listOf(chunk))
+                    val handle = writableClient.runUploadAware<String>("upload_ipfs", request, listOf(chunk), MAX_CHUNK_TIMEOUT_MS)
                     if (handle.isNullOrBlank()) {
                         Timber.tag(TAG).e("Attachment upload chunk at offset $offset was not acknowledged")
                         return null
@@ -527,7 +547,7 @@ class MediaUploadService(
             referenceId?.let { request["referenceid"] = it }
 
             Timber.tag(TAG).d("Calling final upload_ipfs to complete upload...")
-            val cid = writableClient.runMApp<String?>("upload_ipfs", request.toMap())
+            val cid = writableClient.runUploadAware<String>("upload_ipfs", request.toMap())
             Timber.tag(TAG).d("Final upload_ipfs returned: ${cid ?: "null"}")
             if (cid == null) {
                 Timber.tag(TAG).e("Final upload_ipfs returned null")

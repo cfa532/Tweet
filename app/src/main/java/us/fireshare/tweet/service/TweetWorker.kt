@@ -8,6 +8,7 @@ import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.PowerManager
+import android.os.SystemClock
 import android.widget.Toast
 import androidx.core.app.NotificationCompat
 import androidx.core.net.toUri
@@ -258,9 +259,22 @@ class UploadTweetWorker @AssistedInject constructor(
                 val workId = id.toString()
                 var uploaded = HproseInstance.getIncompleteUploads(applicationContext)
                     .find { it.workId == workId }?.uploadedAttachments ?: emptyMap()
+                // Size the staged input once, before video conversion. Some
+                // document providers expose a stream without a known length.
+                val budgets = withContext(Dispatchers.IO) {
+                    attachmentUris.map { uri ->
+                        val receipt = uploaded[uri]
+                        val bytes = if (receipt != null) receipt.size else applicationContext.contentResolver
+                            .openAssetFileDescriptor(uri.toUri(), "r")?.use { it.length.takeIf { n -> n >= 0 } }
+                        MediaUploadService.attachmentTimeoutMillis(bytes)
+                    }
+                }
+                val post = UploadDeadline(SystemClock.elapsedRealtime() + budgets.sumOf { it.toLong() } + UploadDeadline.JSON_MS)
                 val attachments = mutableListOf<MimeiFileType>()
                 for ((index, uri) in attachmentUris.withIndex()) {
-                    val attachment = uploaded[uri] ?: uploadAttachment(uri, author, "UploadTweetWorker")?.also {
+                    val attachment = uploaded[uri] ?: post.stage(budgets[index]) {
+                        uploadAttachment(uri, author, "UploadTweetWorker")
+                    }?.also {
                         uploaded = uploaded + (uri to it)
                         HproseInstance.recordUploadedAttachments(applicationContext, workId, uploaded)
                     }
@@ -282,7 +296,7 @@ class UploadTweetWorker @AssistedInject constructor(
                     attachments = attachments,
                     isPrivate = inputData.getBoolean("isPrivate", false)
                 )
-                HproseInstance.submitTweet(tweet, inputData.getString("requestId") ?: id.toString())
+                HproseInstance.submitTweet(tweet, inputData.getString("requestId") ?: id.toString(), post = post)
                 HproseInstance.removeIncompleteUpload(applicationContext, id.toString())
                 showAppToast(applicationContext.getString(R.string.tweet_uploaded))
                 Result.success()
