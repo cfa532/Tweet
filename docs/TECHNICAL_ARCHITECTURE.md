@@ -847,7 +847,7 @@ ViewModelComponent (ViewModel lifetime)
 
 **CleanUpWorker:**
 - **Frequency:** Daily
-- **Purpose:** Delete old cached tweets (>30 days)
+- Cleans up image and video files. Tweet rows have a separate size limit.
 
 **MessageCheckWorker:**
 - **Frequency:** 15 minutes
@@ -940,12 +940,12 @@ override fun onTrimMemory(level: Int) {
 ### Manual Cleanup
 
 **Scheduled:**
-- Daily tweet cleanup (>30 days)
+- Daily image and video cleanup
 - Periodic video player cleanup
 - Idle client cleanup (10min)
 
 **On-Demand:**
-- User logout: Clear all caches
+- Logout keeps cached tweets available for the next session.
 - Low memory: Aggressive cleanup
 - App restart: Fresh start
 

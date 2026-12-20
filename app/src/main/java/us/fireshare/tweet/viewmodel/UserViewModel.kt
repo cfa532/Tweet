@@ -1741,15 +1741,10 @@ class UserViewModel @AssistedInject constructor(
         guestUser.followingList = HproseInstance.getAlphaIds()
         appUser = guestUser
 
-        /**
-         * Do NOT clear the UserViewModel object. It will be reused by other users.
-         * Don't clear tweet cache on logout - cache persists per user and is cleared periodically or manually
-         * */
+        // Reset the reusable view model while keeping the account's offline cache.
         _tweets.value = emptyList()
         _pinnedTweets.value = emptyList()
-        // Note: Tweet cache is NOT cleared on logout to match iOS behavior
-        // Cache persists per user and is cleared periodically or manually by user
-        
+
         // Notify TweetFeedViewModel to reset for guest timeline
         TweetNotificationCenter.postAsync(
             TweetEvent.FeedResetRequested(FeedResetReason.LOGOUT)

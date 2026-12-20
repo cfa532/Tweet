@@ -330,7 +330,7 @@ class TweetFeedViewModel @Inject constructor() : ViewModel() {
     /**
      * Reset the ViewModel state for logout or user changes.
      * This clears all data and allows re-initialization.
-     * Don't clear tweet cache on logout - cache persists per user and is cleared periodically or manually (matches iOS behavior)
+     * Keep cached tweets available across sessions.
      */
     fun reset() {
         isInitialized = false
@@ -338,9 +338,6 @@ class TweetFeedViewModel @Inject constructor() : ViewModel() {
         // The read-ahead cursor and the pages behind it belong to the session that just
         // ended; the next account must not inherit them.
         BackgroundTweetPrefetcher.reset()
-        
-        // Don't clear cached tweets - cache persists per user and is cleared periodically or manually
-        // This matches iOS behavior where cache is not cleared on logout
         
         _tweets.value = emptyList()
         tweetRowTimestamps.clear()

@@ -119,25 +119,26 @@ interface CachedTweetDao {
     @Query("DELETE FROM CachedUser WHERE timestamp < :cutoffTime")
     fun deleteOldCachedUsers(cutoffTime: Date)
 
-    /**
-     * Cache of tweets. Clear tweets cached more than a month ago with Cleanup workerManager.
-     * */
-    @Insert(onConflict = OnConflictStrategy.REPLACE) // Use REPLACE strategy
-    fun insertOrUpdateCachedTweet(cachedTweet: CachedTweet)
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    fun putCachedTweet(row: CachedTweet)
 
-    @Query("SELECT * FROM CachedTweet WHERE mid = :tweetId AND uid = :cacheKey")
-    fun getCachedTweetFromCache(tweetId: MimeiId, cacheKey: MimeiId): CachedTweet?
+    @Query("SELECT timestamp FROM CachedTweet WHERE mid = :tweetId AND uid = :cacheKey")
+    fun cachedTweetTime(tweetId: MimeiId, cacheKey: MimeiId): Date?
 
     @Query("UPDATE CachedTweet SET timestamp = timestamp + 1 WHERE uid = :cacheKey AND timestamp >= :rankZero AND timestamp < :previousRank")
     fun shiftSavedListBefore(cacheKey: MimeiId, rankZero: Date, previousRank: Date)
 
-    /** A confirmed save moves the row to rank zero, keeping later cached pages ordered. */
+    /** REPLACE also writes existing rows. Check membership in the same transaction
+     * so only a new (tweet, list) pair requests a trim after commit. */
     @Transaction
-    fun prependSavedTweet(row: CachedTweet) {
-        val previous = getCachedTweetFromCache(row.mid, row.uid)
-        shiftSavedListBefore(row.uid, row.timestamp, previous?.timestamp ?: Date(Long.MAX_VALUE))
-        insertOrUpdateCachedTweet(row)
+    fun saveCachedTweet(row: CachedTweet, prepend: Boolean): Boolean {
+        val previous = cachedTweetTime(row.mid, row.uid)
+        if (prepend) {
+            shiftSavedListBefore(row.uid, row.timestamp, previous ?: Date(Long.MAX_VALUE))
+        }
+        putCachedTweet(row)
         updateCachedTweetPayload(row.mid, row.originalTweet, row.tweetTimestamp)
+        return previous == null
     }
 
     /**
@@ -189,41 +190,36 @@ interface CachedTweetDao {
             "LIMIT :count OFFSET :offset")
     fun getCachedTweetsByUser(userId: MimeiId, offset: Int, count: Int): List<CachedTweet>
 
-    /**
-     * Delete expired tweets older than the cutoff date.
-     * 
-     * IMPORTANT: Never-expiring tweets:
-     * - Bookmarks (uid LIKE 'bookmark_list_%') - User's saved tweets
-     * - Favorites (uid LIKE 'favorite_list_%') - User's favorited tweets
-     * - Private tweets across cached accounts - Checked in CleanUpWorker code
-     * 
-     * Expiration applies to other caches:
-     * - Tweets cached by authorId (public tweets from profiles)
-     * - Tweets cached by main_feed_<appUser.mid> (main feed public tweets)
-     * 
-     * Expiration is based on timestamp, excluding special cache buckets.
-     */
-    @Query("DELETE FROM CachedTweet WHERE timestamp < :oneMonthAgo AND uid NOT LIKE 'bookmark_list_%' AND uid NOT LIKE 'favorite_list_%'")
-    fun deleteOldCachedTweets(oneMonthAgo: Date)
-    
-    /**
-     * Get old cached tweets that would be deleted (for filtering private tweets)
-     */
-    @Query("SELECT * FROM CachedTweet WHERE timestamp < :oneMonthAgo AND uid NOT LIKE 'bookmark_list_%' AND uid NOT LIKE 'favorite_list_%'")
-    fun getOldCachedTweets(oneMonthAgo: Date): List<CachedTweet>
-
     @Query("SELECT COUNT(*) FROM CachedTweet")
     fun countCachedTweets(): Int
 
-    /**
-     * The least recently cached rows that the size trim is allowed to drop, oldest
-     * first. Bookmarks and favorites are excluded here for the same reason they are
-     * excluded from expiry: they never expire. Private tweets cannot be filtered in SQL
-     * (isPrivate lives inside the serialized payload) and are skipped across accounts
-     * by the caller, exactly as CleanUpWorker already does for expiry.
-     */
-    @Query("SELECT * FROM CachedTweet WHERE uid NOT LIKE 'bookmark_list_%' AND uid NOT LIKE 'favorite_list_%' ORDER BY timestamp ASC LIMIT :limit")
-    fun getOldestTrimmableCachedTweets(limit: Int): List<CachedTweet>
+    @Query("""
+        SELECT * FROM CachedTweet
+        WHERE uid NOT GLOB 'bookmark_list_*' AND uid NOT GLOB 'favorite_list_*'
+        ORDER BY timestamp, mid, uid LIMIT :limit OFFSET :offset
+    """)
+    fun getOldestTrimmableCachedTweets(limit: Int, offset: Int): List<CachedTweet>
+
+    /** Keep the count, privacy checks and deletes together across concurrent page writes. */
+    @Transaction
+    fun trimCachedTweets(maxRows: Int) {
+        var remaining = countCachedTweets() - maxRows
+        var skipped = 0
+        while (remaining > 0) {
+            val rows = getOldestTrimmableCachedTweets(remaining.coerceIn(16, 128), skipped)
+            if (rows.isEmpty()) return
+            for (row in rows) {
+                // Only private rows remain in the next query's prefix after deletion.
+                if (row.originalTweet.isPrivate) {
+                    skipped++
+                } else {
+                    deleteCachedTweetFromCache(row.mid, row.uid)
+                    remaining--
+                    if (remaining == 0) return
+                }
+            }
+        }
+    }
 
     @Query("DELETE FROM CachedTweet")
     fun clearAllCachedTweets()

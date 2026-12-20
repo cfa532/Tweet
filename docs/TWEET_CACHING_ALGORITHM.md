@@ -6,7 +6,7 @@
 
 ## Overview
 
-The Android app uses a consistent tweet caching algorithm. Tweets are cached by their author's mid (member ID), except for mainfeed tweets which are cached by appUser's mid. The cache persists across login/logout and is cleared periodically or manually by the user.
+Android caches tweets by list. The database retains up to 20,000 rows across accounts, subject to the protections below.
 
 ## Caching Strategy
 
@@ -201,94 +201,20 @@ HproseInstance.updateRetweetCount(originalTweet, tweet.mid, -1)?.let { updatedTw
 ```
 
 
-## Cache Persistence and Expiration
+## Cache persistence and eviction
 
-### Login/Logout Behavior
+The database stores one row per (tweet ID, list key) pair. A tweet in both the main feed and a profile uses two rows. Login and logout preserve those rows.
 
-**Cache is NOT cleared on login/logout.**
+After a new row commits, the app checks the 20,000-row limit and removes the oldest eligible rows by cache time until it reaches the limit. A page of inserts can share a single check. Updating a row or failing to save one does not trigger eviction.
 
-**Reasoning:**
-- Cache persists per user and is cleared periodically or manually
-- Allows offline access to cached tweets
-- Improves performance by avoiding re-downloads
+Private tweets and rows in bookmark and favorite lists count toward the limit and are protected from automatic eviction. The total can exceed 20,000 when there are too few eligible rows. Tweet rows have no age limit. Users can clear them in Settings.
 
-**Implementation:**
-```kotlin
-suspend fun logout(popBack: () -> Unit) {
-    // ... reset user state ...
-    // Note: Tweet cache is NOT cleared on logout to match iOS behavior
-    // Cache persists per user and is cleared periodically or manually by user
-}
-```
+The in-memory cache holds up to 500 entries in least-recently-used order. The daily worker cleans up image and video files separately.
 
-### Cache Expiration
+## Database schema
 
-**Important:** Even though we search across all caches when looking up tweets, cached tweets are still expired by:
-1. **Timestamp:** Tweets older than 30 days are automatically expired
-2. **Manual Clear:** User can manually clear cache via settings screen
-
-**Expiration Rules:**
-- All cached tweets (regardless of which `uid` they're stored under) are subject to expiration
-- Expiration is based on the `timestamp` field in `CachedTweet`
-- Expiration applies to both memory cache and database cache
-- Expired tweets are cleaned up by the `CleanUpWorker` periodically
-
-**Implementation:**
-```kotlin
-// Cache expiration time (30 days)
-private const val CACHE_EXPIRATION_TIME = 30 * 24 * 60 * 60 * 1000L
-
-fun cleanupExpiredTweets() {
-    val cutoffDate = Date(System.currentTimeMillis() - CACHE_EXPIRATION_TIME)
-    
-    // Remove expired tweets from database (searches across ALL caches)
-    dao.deleteOldCachedTweets(cutoffDate)  // WHERE timestamp < cutoffDate
-    
-    // Remove expired tweets from memory cache
-    val expiredKeys = memoryCache.filter { (_, cachedTweet) ->
-        isExpired(cachedTweet)
-    }.keys
-    
-    expiredKeys.forEach { key ->
-        memoryCache.remove(key)
-    }
-}
-```
-
-**Database Query:**
-```sql
--- Deletes expired tweets across ALL caches
-DELETE FROM CachedTweet WHERE timestamp < :oneMonthAgo
--- Note: No WHERE uid = ... clause - expiration applies to all caches
-```
-
-### Cache Cleanup Methods
-
-Cache is cleared:
-- **Periodically:** By the cleanup worker (tweets older than 30 days)
-- **Manually:** Via settings screen (user-initiated clear all)
-- **Never:** On login/logout (matches iOS behavior)
-
-**Important:** When clearing expired tweets, the cleanup worker searches across ALL caches (by timestamp only, not filtered by `uid`). This ensures all expired tweets are removed regardless of which cache they're stored in.
-
-## Database Schema
-
-### CachedTweet Entity
-
-```kotlin
-@Entity(indices = [Index(value = ["uid"])])
-data class CachedTweet(
-    @PrimaryKey val mid: MimeiId,      // Tweet's mimei Id (unique key)
-    val uid: MimeiId,                  // Cache key: authorId or appUser.mid
-    val originalTweet: Tweet,          // Full tweet object
-    val timestamp: Date = Date()       // Cache timestamp
-)
-```
-
-**Key Fields:**
-- `mid`: Primary key (tweet ID)
-- `uid`: Cache key - either `authorId` or `appUser.mid` depending on context
-- `originalTweet`: Complete tweet data stored as JSON
+`CachedTweet` uses a composite primary key of `mid` (tweet ID) and `uid` (list key).
+`originalTweet` holds the JSON payload. `timestamp` records the cache time for ordinary rows and the server rank for saved lists. `tweetTimestamp` records the tweet's creation time for feed ordering.
 
 ## Cache Queries
 
@@ -330,7 +256,6 @@ fun getCachedTweet(tweetId: MimeiId): Tweet? {
 ```sql
 SELECT * FROM CachedTweet WHERE mid = :tweetId
 -- Note: No WHERE uid = ... clause - searches across all caches
--- Expired tweets are still removed by timestamp regardless of which cache they're in
 ```
 
 ### By User ID

@@ -24,28 +24,12 @@ import us.fireshare.tweet.HproseInstance
 import java.util.Date
 import java.util.LinkedHashMap
 import java.util.Locale
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
- * TweetCacheManager handles tweet and user caching with expiration management.
- * Provides methods to save, retrieve, and manage cached tweets and users with automatic cleanup.
- * 
- * Caching Strategy:
- * - Main feed tweets: Cached by `main_feed_<appUser.mid>`
- * - Profile tweets: Cached by the profile user's `mid`
- * - Bookmarks: Cached by `bookmark_list_<appUser.mid>` (NEVER EXPIRES)
- * - Favorites: Cached by `favorite_list_<appUser.mid>` (NEVER EXPIRES)
- * - Private tweets across cached accounts: NEVER EXPIRE (preserved during cleanup)
- * 
- * Expiration Policy:
- * - Public tweets in main feed: Expire after 30 days
- * - Public profile tweets: Expire after 30 days
- * - Bookmarks: NEVER expire
- * - Favorites: NEVER expire
- * - Private tweets across cached accounts: NEVER expire
- * - User cache: Expires after 30 minutes
- * 
- * This ensures bookmarks and favorites don't pollute the main feed cache,
- * and important personal content is preserved indefinitely.
+ * Each (tweet ID, list key) pair occupies one database row. After an insert,
+ * trim the oldest excess rows by cache time. Private posts and rows in bookmark
+ * or favorite lists are protected across accounts. Only user records expire.
  *
  * In-memory caches use LRU eviction so long sessions don't grow unbounded:
  * - Tweet memory cache: max [MAX_MEMORY_TWEETS] entries; DB remains source of truth.
@@ -57,7 +41,7 @@ object TweetCacheManager {
 
     /**
      * Read protection from disk, including accounts that are currently signed out.
-     * Feed/list copies share media, so expiring a feed row must not release saved media.
+     * Feed/list copies share media, so evicting a feed row must not release saved media.
      * Call from an IO thread; this deliberately does not use the session's memory cache.
      */
     internal fun permanentMediaIds(context: Context): Set<MimeiId> {
@@ -75,11 +59,7 @@ object TweetCacheManager {
         }
     }
 
-    // Cache expiration time (30 days in milliseconds). Enforced by CleanUpWorker,
-    // which runs daily; internal so the worker reads this value instead of keeping
-    // its own cutoff.
-    // Note: Does not apply to bookmarks, favorites, or private tweets
-    internal const val CACHE_EXPIRATION_TIME = 30 * 24 * 60 * 60 * 1000L
+    const val MAX_CACHED_TWEETS = 20_000
 
     // User cache expiration time (30 minutes in milliseconds)
     internal const val USER_CACHE_EXPIRATION_TIME = 30 * 60 * 1000L
@@ -93,22 +73,14 @@ object TweetCacheManager {
     // LRU limits for in-memory caches (evict least recently used when over capacity)
     private const val MAX_MEMORY_TWEETS = 500
 
-    /**
-     * Ceiling on cached tweet rows in the database, enforced by CleanUpWorker.
-     *
-     * The cache was expiry-only before this: nothing bounded it between the 30-day
-     * sweeps. Background read-ahead (BackgroundTweetPrefetcher) writes pages nobody
-     * asked for, so a ceiling is what keeps that from growing unattended. Matches the
-     * iOS cap of the same name.
-     */
-    const val MAX_CACHED_TWEETS = 5000
     private const val MAX_MEMORY_USERS = 200
 
     // In-memory cache for frequently accessed tweets (LRU by access order)
     private val memoryCache = LinkedHashMap<String, CachedTweet>(32, 0.75f, true)
     private val cacheLock = Any()
-    // Rank shifts must reach disk in the same order as confirmed UI mutations.
-    private val savedListMutationScope = CoroutineScope(SupervisorJob() + Dispatchers.IO.limitedParallelism(1))
+    // Serialize saved-list rank changes in caller order and coalesce trims during page writes.
+    private val maintenanceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO.limitedParallelism(1))
+    private val trimScheduled = AtomicBoolean(false)
     private val deletedTweetIds = mutableSetOf<MimeiId>()
 
     // In-memory cache for users (LRU by access order)
@@ -187,7 +159,7 @@ object TweetCacheManager {
      * Cache time that files a saved-list row at its absolute server rank. Saved lists are
      * read one ranked page at a time ([loadSavedListCachePage]), oldest first, so rank 0
      * gets the earliest time. The base is fixed and far in the past; saved-list rows are
-     * exempt from expiry and trimming, so the age never matters. A rank the server reports
+     * exempt from trimming, so the age never matters. A rank the server reports
      * as an unavailable saved tweet has no row, which is why pages are read by rank range. Both writers of saved lists use it: the
      * visible list (HproseInstance.getUserTweetsByType) and the read-ahead
      * (HproseInstance.cacheSavedListPage), so their pages interleave in server order.
@@ -244,10 +216,10 @@ object TweetCacheManager {
             memoryCache[tweetMemoryKey(tweet.mid, cacheKey)] = cached
             evictTweetLruIfNeeded()
         }
-        savedListMutationScope.launch {
+        maintenanceScope.launch {
             try {
                 if (isTweetDeleted(tweet.mid)) return@launch
-                HproseInstance.dao.prependSavedTweet(cached)
+                persistTweet(cached, prepend = true)
             } catch (e: Exception) {
                 Timber.tag("TweetCacheManager").e(e, "Failed to prepend ${tweet.mid} to $cacheKey")
             }
@@ -309,12 +281,7 @@ object TweetCacheManager {
                     if (synchronized(cacheLock) { isBlockedByDeletionLocked(tweet) }) {
                         return@launch
                     }
-                    HproseInstance.dao.insertOrUpdateCachedTweet(cachedTweet)
-                    HproseInstance.dao.updateCachedTweetPayload(
-                        tweetId = tweet.mid,
-                        tweet = tweet,
-                        tweetTimestamp = tweet.timestamp
-                    )
+                    persistTweet(cachedTweet)
                 } catch (e: Exception) {
                     Timber.e("Error saving tweet to database: $e")
                 }
@@ -330,21 +297,22 @@ object TweetCacheManager {
         }
     }
 
-    /**
-     * Get a cached tweet by ID
-     * 
-     * IMPORTANT: Searches across ALL user caches, not just a specific user's cache.
-     * This is necessary because:
-     * - All tweets are cached under their authorId
-     * - When we only have a tweet mid, we don't know which author's cache it's in
-     * 
-     * The search is performed by tweet mid (primary key) only, not filtered by uid.
-     * 
-     * Note: Expiration checks are not performed when fetching tweets.
-     * Timestamps are only used by the system for cleanup purposes.
-     * Cached tweets are expired by timestamp (30 days) or manually by user via settings.
-     * This expiration applies to all caches regardless of which uid they're stored under.
-     */
+    private fun persistTweet(row: CachedTweet, prepend: Boolean = false) {
+        val dao = HproseInstance.dao
+        val inserted = dao.saveCachedTweet(row, prepend)
+        if (!inserted || !trimScheduled.compareAndSet(false, true)) return
+        maintenanceScope.launch {
+            // Inserts committed after the trim starts must be able to queue another pass.
+            trimScheduled.set(false)
+            try {
+                dao.trimCachedTweets(MAX_CACHED_TWEETS)
+            } catch (e: Exception) {
+                Timber.tag("TweetCacheManager").e(e, "Failed to trim cached tweets")
+            }
+        }
+    }
+
+    /** Look up a tweet by ID across all cached lists. */
     fun getCachedTweet(tweetId: MimeiId): Tweet? {
         if (isTweetDeleted(tweetId)) return null
 
@@ -431,7 +399,7 @@ object TweetCacheManager {
             memoryCache.remove(tweetMemoryKey(tweetId, cacheKey))
         }
         val scope = if (cacheKey.startsWith(BOOKMARKS_PREFIX) || cacheKey.startsWith(FAVORITES_PREFIX)) {
-            savedListMutationScope
+            maintenanceScope
         } else {
             CoroutineScope(Dispatchers.IO)
         }
@@ -786,18 +754,13 @@ object TweetCacheManager {
      */
     suspend fun getCacheStats(): CacheStats = withContext(Dispatchers.IO) {
         return@withContext try {
-            synchronized(cacheLock) {
-                val dbTweets = HproseInstance.dao.getCachedTweets(0, Int.MAX_VALUE)
-                
-                CacheStats(
-                    memoryCacheSize = memoryCache.size,
-                    databaseCacheSize = dbTweets.size,
-                    expirationTimeMs = CACHE_EXPIRATION_TIME
-                )
-            }
+            CacheStats(
+                memoryCacheSize = synchronized(cacheLock) { memoryCache.size },
+                databaseCacheSize = HproseInstance.dao.countCachedTweets()
+            )
         } catch (e: Exception) {
             Timber.e("Error getting cache stats: $e")
-            CacheStats(0, 0, 0)
+            CacheStats(0, 0)
         }
     }
 
@@ -989,8 +952,7 @@ object TweetCacheManager {
      */
     data class CacheStats(
         val memoryCacheSize: Int,
-        val databaseCacheSize: Int,
-        val expirationTimeMs: Long
+        val databaseCacheSize: Int
     )
 
     /**

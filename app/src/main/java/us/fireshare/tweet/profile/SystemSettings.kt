@@ -258,7 +258,7 @@ fun SystemSettings(navController: NavController, appUserViewModel: UserViewModel
 
                         if (showCacheInfo) {
                             var tweetCacheStats by remember {
-                                mutableStateOf(TweetCacheManager.CacheStats(0, 0, 0))
+                                mutableStateOf(TweetCacheManager.CacheStats(0, 0))
                             }
                             var userCacheStats by remember {
                                 mutableStateOf(TweetCacheManager.UserCacheStats(0, 0, 0, 0))
