@@ -130,7 +130,12 @@ fun ProfileScreen(
 
     Box(modifier = Modifier.fillMaxSize()) {
         Scaffold(
-            topBar = { ProfileTopAppBar(viewModel, navController, scrollBehavior) },
+            topBar = {
+                // The full-size avatar opened from here pauses and resumes this profile's videos.
+                CompositionLocalProvider(LocalVideoCoordinator provides profileCoordinator) {
+                    ProfileTopAppBar(viewModel, navController, scrollBehavior)
+                }
+            },
         ) { innerPadding ->
             Box(
                 modifier = Modifier

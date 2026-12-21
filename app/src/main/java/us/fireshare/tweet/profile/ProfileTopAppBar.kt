@@ -29,6 +29,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBarScrollBehavior
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
@@ -59,6 +60,7 @@ import us.fireshare.tweet.viewmodel.SHARE_DEEPLINK_DOMAIN
 import us.fireshare.tweet.viewmodel.UserViewModel
 import us.fireshare.tweet.viewmodel.collectUserAsState
 import us.fireshare.tweet.widget.AdvancedImageViewer
+import us.fireshare.tweet.widget.LocalVideoCoordinator
 import us.fireshare.tweet.widget.SelectableText
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -253,6 +255,14 @@ fun ImageModalDialog(
 ) {
     val scrollState = rememberScrollState()
     val currentBaseUrl = user.baseUrl
+
+    // The viewer pauses every player itself. Pause the coordinator too, so that closing
+    // replays its video, as MediaItemView does for tweet images.
+    val videoCoordinator = LocalVideoCoordinator.current
+    DisposableEffect(videoCoordinator) {
+        videoCoordinator.onHostPaused()
+        onDispose { videoCoordinator.onHostResumed() }
+    }
 
     Dialog(
         onDismissRequest = onDismiss,

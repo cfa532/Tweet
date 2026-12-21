@@ -887,6 +887,9 @@ class VideoPlaybackCoordinator(
     }
 
     fun shouldAutoPlay(videoMid: MimeiId, tweetId: String, playbackVideoId: String): Boolean {
+        // The primary is kept while an image covers the screen, so returning to the app would
+        // otherwise start it behind the image. Closing the image replays it.
+        if (VideoManager.isImageFullScreenActive()) return false
         val identifier = playbackVideoId.ifBlank { videoPlaybackIdentifier(videoMid) }
         return primaryVideoId == identifier && identifier !in userPausedVideoIds
     }
