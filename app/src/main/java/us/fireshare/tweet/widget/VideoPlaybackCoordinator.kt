@@ -119,6 +119,8 @@ class VideoPlaybackCoordinator(
     private var visibleTweetIds = emptySet<String>()
     // Videos that have finished playing — excluded from auto-play selection
     private val finishedVideoIds = mutableSetOf<String>()
+    // Videos the user paused — never started automatically until the user plays them again
+    private val userPausedVideoIds = mutableSetOf<String>()
     private var userRequestedPrimaryIdentifier: String? = null
 
     private fun setPrimaryVideoId(identifier: String?) {
@@ -657,10 +659,12 @@ class VideoPlaybackCoordinator(
         stopAllVideos()
     }
 
-    /** Select in feed/scroll order, without reconsidering completed videos. */
+    /** Select in feed/scroll order, without reconsidering completed or user-paused videos. */
     private fun identifyPrimaryVideo(): VideoPlaybackInfo? {
         val orderedVideos = if (scrollDirection) visibleVideos else visibleVideos.asReversed()
-        return orderedVideos.firstOrNull { it.identifier !in finishedVideoIds }
+        return orderedVideos.firstOrNull {
+            it.identifier !in finishedVideoIds && it.identifier !in userPausedVideoIds
+        }
     }
 
     private fun List<VideoPlaybackInfo>.sortedByFeedPosition(): List<VideoPlaybackInfo> {
@@ -798,6 +802,7 @@ class VideoPlaybackCoordinator(
     }
 
     private fun emitPlayForPrimary(primary: VideoPlaybackInfo) {
+        if (primary.identifier in userPausedVideoIds) return
         scope.launch {
             emitPlayCommand(primary)
         }
@@ -840,6 +845,7 @@ class VideoPlaybackCoordinator(
         // Remove from finished set so it can play again
         finishedVideoIds.remove(identifier)
         finishedVideoIds.remove(info.identifier)
+        userPausedVideoIds.remove(info.identifier)
         // Protect from debounced stopAllVideos for 500ms
         userRequestedPlayAt = System.currentTimeMillis()
 
@@ -868,9 +874,21 @@ class VideoPlaybackCoordinator(
         MediaLog.d { "VideoPlaybackCoordinator: User requested play for $videoMid" }
     }
 
+    /**
+     * Record that the user tapped pause. The video stays primary while it is on screen, so no
+     * other video starts in its place, but only [requestPlay] can start it again.
+     */
+    fun requestPause(videoMid: MimeiId, playbackVideoId: String) {
+        val identifier = playbackVideoId.ifBlank { videoPlaybackIdentifier(videoMid) }
+        userPausedVideoIds.add(identifier)
+        scope.launch {
+            _playbackCommands.emit(VideoPlaybackCommand.ShouldPauseVideo(identifier, videoMid))
+        }
+    }
+
     fun shouldAutoPlay(videoMid: MimeiId, tweetId: String, playbackVideoId: String): Boolean {
         val identifier = playbackVideoId.ifBlank { videoPlaybackIdentifier(videoMid) }
-        return primaryVideoId == identifier
+        return primaryVideoId == identifier && identifier !in userPausedVideoIds
     }
 
     fun handleVideoFinished(videoMid: MimeiId, tweetId: String, playbackVideoId: String) {
@@ -1020,6 +1038,7 @@ class VideoPlaybackCoordinator(
         videoVisibilityMap.clear()
         videoGeometryMap.clear()
         finishedVideoIds.clear()
+        userPausedVideoIds.clear()
         userRequestedPrimaryIdentifier = null
         loadVisibleVideoIds = emptySet()
         continuePlaybackVideoIds = emptySet()

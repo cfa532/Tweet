@@ -21,6 +21,7 @@ import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -263,9 +264,12 @@ fun MediaItemView(
                 // Use a completely stable approach with key
                 val videoMid = mediaItems[index].mid
                 val videoUrl = attachment.url.takeIf { it.isNotBlank() }
+                // The same whether or not the coordinator is enabled: the detail pager switches
+                // it per page mid-swipe, and a new identity there would dispose the playing
+                // view before it could pause its player.
                 val playbackVideoId = videoPlaybackIdentifier(
                     videoMid = videoMid,
-                    parentTweetId = playbackTweetId?.takeIf { it.isNotEmpty() }
+                    parentTweetId = parentTweetId?.takeIf { it.isNotEmpty() } ?: tweet.mid
                 )
 
                 // Use key with a stable identifier to prevent recreation
@@ -374,8 +378,15 @@ fun MediaItemView(
         // Get list of image URLs
         val imageUrls = imageAttachments.map { (_, _, url) -> url }
         
+        // The viewer pauses every player itself. Pause the coordinator too, so that closing
+        // replays its video; otherwise it still counts that video as playing and never does.
+        DisposableEffect(videoCoordinator) {
+            videoCoordinator.onHostPaused()
+            onDispose { videoCoordinator.onHostResumed() }
+        }
+
         Dialog(
-            onDismissRequest = { },
+            onDismissRequest = { showFullScreenImage = false },
             properties = DialogProperties(
                 usePlatformDefaultWidth = false,
                 dismissOnBackPress = true,

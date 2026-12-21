@@ -32,6 +32,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.common.util.Util
 import androidx.media3.ui.PlayerView
 import kotlinx.coroutines.delay
 import timber.log.Timber
@@ -81,7 +82,7 @@ fun VideoPreview(
     val coordinator = LocalVideoCoordinator.current
     val shouldUseCoordinator = playbackTweetId != null && videoMid != null
     val resolvedPlaybackVideoId = playbackVideoId ?: videoMid.orEmpty()
-    val playerKey = if (shouldUseCoordinator) resolvedPlaybackVideoId else videoMid
+    val playerKey = playbackVideoId ?: videoMid
     val isInFullScreen = videoMid?.let { VideoManager.isVideoInFullScreen(it) } == true
     val shouldPlay = if (isInFullScreen) {
         false
@@ -392,6 +393,8 @@ fun VideoPreview(
             if (shouldUseCoordinator) {
                 coordinator.removeVideoGeometry(videoMid, resolvedPlaybackVideoId)
                 coordinator.updateVideoVisibility(videoMid, playbackTweetId, resolvedPlaybackVideoId, 0f)
+                // Nothing is registered any more, so the next layout must report at once.
+                state.hasLastGeometry = false
             }
         }
     }
@@ -584,6 +587,23 @@ fun VideoPreview(
                     playerView.useController = true
                     playerView.controllerAutoShow = false
                     playerView.controllerShowTimeoutMs = 3000
+                    // The stock listener drives the player without telling the coordinator: a
+                    // play would leave the current primary playing alongside this video, and a
+                    // pause would be undone the next time the coordinator replays its primary.
+                    findViewById<View>(androidx.media3.ui.R.id.exo_play_pause).setOnClickListener {
+                        val player = playerView.player
+                        val mid = currentVideoMid
+                        val tweetId = currentPlaybackTweetId
+                        if (mid != null && tweetId != null) {
+                            if (Util.shouldShowPlayButton(player)) {
+                                currentCoordinator.requestPlay(mid, tweetId, currentResolvedPlaybackVideoId)
+                            } else {
+                                currentCoordinator.requestPause(mid, currentResolvedPlaybackVideoId)
+                            }
+                        }
+                        Util.handlePlayPauseButtonAction(player)
+                        playerView.showController() // Restart the hide timeout, as the stock listener does.
+                    }
                 } else {
                     playerView.setOnClickListener { callback(index) }
                 }

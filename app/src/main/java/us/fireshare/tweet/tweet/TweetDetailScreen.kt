@@ -183,9 +183,9 @@ fun TweetDetailScreen(
     // Per-instance coordinator for all videos on this detail screen
     // This ensures comment videos don't interfere with the feed's coordinator state.
     val commentsCoordinator = remember { VideoPlaybackCoordinator() }
-    var quotedTweetForPlayback by remember(tweet.mid, tweet.originalTweetId) {
-        mutableStateOf<Tweet?>(null)
-    }
+    // Not keyed on the tweet: its quote ID arrives with the payload, and a holder replaced then
+    // would miss a cached quote, which the body reports only once through the callback it had.
+    var quotedTweetForPlayback by remember { mutableStateOf<Tweet?>(null) }
 
     // Scroll-based top app bar visibility
     var previousFirstVisibleItemIndex by remember { mutableIntStateOf(0) }
