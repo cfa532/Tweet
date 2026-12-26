@@ -167,10 +167,8 @@ fun AdvancedImageViewer(
     }
 
     DisposableEffect(mid) {
-        ImageCacheManager.beginFullScreenImageLoad(mid)
         VideoManager.suspendFeedActivityForImageFullScreen(mid)
         onDispose {
-            ImageCacheManager.endFullScreenImageLoad(mid)
             VideoManager.clearImageFullScreen(mid)
             tempImageFile?.delete()
         }
@@ -254,6 +252,8 @@ fun AdvancedImageViewer(
             return@LaunchedEffect
         }
         
+        // Other images wait only while this load runs, including its automatic retries.
+        ImageCacheManager.beginFullScreenImageLoad(mid)
         try {
             var compressedBitmap: android.graphics.Bitmap? = null
             var compressedPreviewJob: kotlinx.coroutines.Job? = null
@@ -430,6 +430,8 @@ fun AdvancedImageViewer(
                 retryCount++
                 lastRetryTime = System.currentTimeMillis()
             }
+        } finally {
+            ImageCacheManager.endFullScreenImageLoad(mid)
         }
     }
 

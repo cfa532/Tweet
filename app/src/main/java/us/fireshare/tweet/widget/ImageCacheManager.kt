@@ -182,19 +182,23 @@ object ImageCacheManager {
         isVisible: Boolean,
         isAvatar: Boolean
     ): DownloadPermit {
-        waitForFullScreenImageTurn(mid)
-        var priority = effectiveDownloadPriority(mid, imageUrl, isVisible, isAvatar)
-        while (priority == ImageDownloadPriority.BACKGROUND && hasVisibleDownloadDemand()) {
-            delay(100L)
-            priority = effectiveDownloadPriority(mid, imageUrl, isVisible, isAvatar)
+        while (true) {
+            waitForFullScreenImageTurn(mid)
+            var priority = effectiveDownloadPriority(mid, imageUrl, isVisible, isAvatar)
+            while (priority == ImageDownloadPriority.BACKGROUND && hasVisibleDownloadDemand()) {
+                delay(100L)
+                priority = effectiveDownloadPriority(mid, imageUrl, isVisible, isAvatar)
+            }
+            val semaphore = when (priority) {
+                ImageDownloadPriority.AVATAR -> avatarDownloadSemaphore
+                ImageDownloadPriority.VISIBLE -> visibleDownloadSemaphore
+                ImageDownloadPriority.BACKGROUND -> backgroundDownloadSemaphore
+            }
+            semaphore.acquire()
+            // An image may have been opened full screen while this one queued for a slot.
+            if (!shouldDeferForFullScreen(mid)) return DownloadPermit(semaphore, priority)
+            semaphore.release()
         }
-        val semaphore = when (priority) {
-            ImageDownloadPriority.AVATAR -> avatarDownloadSemaphore
-            ImageDownloadPriority.VISIBLE -> visibleDownloadSemaphore
-            ImageDownloadPriority.BACKGROUND -> backgroundDownloadSemaphore
-        }
-        semaphore.acquire()
-        return DownloadPermit(semaphore, priority)
     }
 
     private fun effectiveDownloadPriority(
@@ -250,28 +254,11 @@ object ImageCacheManager {
         }
     }
 
-    private fun suspendNonFullScreenImageLoads() {
-        imagePreloadJobs.entries
-            .filterNot { isFullScreenImageKey(it.key) }
-            .forEach { entry ->
-                entry.value.cancel()
-                imagePreloadJobs.remove(entry.key)
-                pauseDownload(entry.key)
-            }
-
-        directionalPreloadImageMids.removeIf { !isFullScreenImageKey(it) }
-
-        val activeKeys = synchronized(downloadQueueMutex) {
-            (downloadQueue.keys + ongoingDownloads.keys).distinct()
-        }
-        activeKeys
-            .filterNot { isFullScreenImageKey(it) }
-            .forEach { key ->
-                pauseDownload(key)
-                downloadPriorityQueue[key] = false
-            }
-    }
-
+    /**
+     * Hold back downloads that have not started, so the image just opened full screen loads
+     * first. Running downloads carry on. The viewer ends this as soon as that image has
+     * loaded or failed, not when it closes.
+     */
     fun beginFullScreenImageLoad(mid: String) {
         val baseMid = baseImageMid(mid)
         val originalMid = "${baseMid}_original"
@@ -281,7 +268,6 @@ object ImageCacheManager {
         fullScreenImageMids.add(baseMid)
         promoteDownloadToVisible(baseMid)
         promoteDownloadToVisible(originalMid)
-        suspendNonFullScreenImageLoads()
     }
 
     fun endFullScreenImageLoad(mid: String) {
@@ -541,10 +527,13 @@ object ImageCacheManager {
         mid: String,
         maxWaitTime: Long = 15_000L
     ): Bitmap? {
-        val startTime = System.currentTimeMillis()
+        var startTime = System.currentTimeMillis()
         
         while (true) {
             delay(100.milliseconds) // Check every 100ms
+
+            // Time held behind a full-screen image is not a slow download.
+            if (shouldDeferForFullScreen(mid)) startTime = System.currentTimeMillis()
             
             if (System.currentTimeMillis() - startTime > maxWaitTime) {
                 return null
@@ -738,7 +727,7 @@ object ImageCacheManager {
             var inputStream: InputStream? = null
 
             try {
-                if (isDownloadPaused(mid) || shouldDeferForFullScreen(mid)) {
+                if (isDownloadPaused(mid)) {
                     return@withContext null
                 }
 
@@ -808,7 +797,7 @@ object ImageCacheManager {
 
             try {
                 // Check if download is paused before starting
-                if (isDownloadPaused(mid) || shouldDeferForFullScreen(mid)) {
+                if (isDownloadPaused(mid)) {
                     return@withContext null
                 }
                 
@@ -845,13 +834,13 @@ object ImageCacheManager {
                     var len: Int
                     while (inputStream.read(buffer).also { len = it } != -1) {
                         currentCoroutineContext().ensureActive()
-                        if (isDownloadPaused(mid) || shouldDeferForFullScreen(mid)) break
+                        if (isDownloadPaused(mid)) break
                         out.write(buffer, 0, len)
                     }
                 }
                 
                 // Check if download was paused during streaming
-                if (isDownloadPaused(mid) || shouldDeferForFullScreen(mid)) {
+                if (isDownloadPaused(mid)) {
                     tempFile?.delete()
                     return@withContext null
                 }
@@ -1398,10 +1387,6 @@ object ImageCacheManager {
         previewMid: MimeiId? = null
     ) = withContext(Dispatchers.IO) {
         try {
-            if (shouldDeferForFullScreen(mid)) {
-                return@withContext
-            }
-
             // Check if already cached
             if (getCachedImage(context, mid) != null) {
                 return@withContext
