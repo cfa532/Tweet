@@ -534,6 +534,7 @@ class MediaUploadService(
                     request["fsid"] = handle
                     offset += byteRead
                     request["offset"] = offset.toString()
+                    currentCoroutineContext()[UploadDeadline]?.progressed("upload_ipfs", offset)
                 }
                 Timber.tag(TAG).d("Upload loop completed: $chunkCount chunks, ${offset / 1024}KB total")
             } ?: run {

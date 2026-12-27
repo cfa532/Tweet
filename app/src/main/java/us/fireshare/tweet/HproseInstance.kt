@@ -4641,7 +4641,7 @@ object HproseInstance {
     }
 
     internal suspend fun submitTweet(
-        tweet: Tweet, requestId: String, quotedCommentId: MimeiId? = null, post: UploadDeadline? = null
+        tweet: Tweet, requestId: String, quotedCommentId: MimeiId? = null, isNewPost: Boolean = false
     ): Tweet {
         check(isOnline.value) { "No network connection" }
         val entry = if (quotedCommentId == null) "add_tweet" else "retweet_comment"
@@ -4663,8 +4663,8 @@ object HproseInstance {
             "originalauthorhostid" to originalAuthorHost.orEmpty(),
             "requestid" to "tw-$requestId"
         )
-        val reply = if (post != null) {
-            post.stage(UploadDeadline.JSON_MS) {
+        val reply = if (isNewPost) {
+            UploadDeadline(UploadDeadline.JSON_MS).run {
                 runWrite<Map<String, Any>>(appUser, "uploadTweet", entry, params, UploadDeadline.JSON_MS)
             }
         } else {
@@ -4734,7 +4734,7 @@ object HproseInstance {
                 Timber.tag("uploadTweet").w(e, "Failed to refresh appUser after upload")
             }
         }
-        if (post == null) refreshAuthor()
+        if (!isNewPost) refreshAuthor()
         else TweetApplication.applicationScope.launch(Dispatchers.IO) { refreshAuthor() }
 
         Timber.tag("uploadTweet").d("Tweet uploaded: $newTweetId")

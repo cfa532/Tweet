@@ -8,19 +8,24 @@ import io.ktor.client.statement.bodyAsText
 import io.ktor.http.HttpStatusCode
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
-import us.fireshare.tweet.service.UploadDeadline
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import okhttp3.Call
+import okhttp3.Callback
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.MultipartBody
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody
+import okhttp3.Response
 import okio.BufferedSink
 import okio.source
 import timber.log.Timber
 import us.fireshare.tweet.datamodel.MimeiId
 import us.fireshare.tweet.datamodel.User
+import us.fireshare.tweet.service.UploadDeadline
 import java.io.File
+import java.io.IOException
 import java.util.concurrent.TimeUnit
 
 /**
@@ -35,7 +40,6 @@ class ZipUploadService(
 
     companion object {
         private const val TAG = "ZipUploadService"
-        private val ZIP_MEDIA_TYPE = "application/zip".toMediaType()
     }
 
     private val zipUploadClient = OkHttpClient.Builder()
@@ -96,11 +100,12 @@ class ZipUploadService(
                 multipartBuilder.addFormDataPart("referenceId", it)
             }
 
+            val deadline = currentCoroutineContext()[UploadDeadline]
             val requestBody = multipartBuilder
                 .addFormDataPart(
                     "zipFile",
                     safeZipFileName,
-                    zipFile.asStreamingRequestBody()
+                    zipFile.asStreamingRequestBody { sent -> deadline?.progressed("process-zip", sent) }
                 )
                 .build()
 
@@ -109,11 +114,7 @@ class ZipUploadService(
                 .post(requestBody)
                 .build()
 
-            val call = zipUploadClient.newCall(request)
-            currentCoroutineContext()[UploadDeadline]?.let {
-                call.timeout().timeout(it.remainingMillis(), TimeUnit.MILLISECONDS)
-            }
-            val uploadResponseText = call.execute().use { response ->
+            val uploadResponseText = zipUploadClient.newCall(request).await { response ->
                 Timber.tag(TAG).d("Upload completed, response status: ${response.code} ${response.message}")
 
                 if (!response.isSuccessful) {
@@ -154,20 +155,6 @@ class ZipUploadService(
         } catch (e: Exception) {
             Timber.tag(TAG).e(e, "Error during zip upload")
             ZipProcessingResult.Error("Upload error: ${e.message}")
-        }
-    }
-
-    private fun File.asStreamingRequestBody(): RequestBody {
-        return object : RequestBody() {
-            override fun contentType() = ZIP_MEDIA_TYPE
-
-            override fun contentLength() = length()
-
-            override fun writeTo(sink: BufferedSink) {
-                source().use { fileSource ->
-                    sink.writeAll(fileSource)
-                }
-            }
         }
     }
 
@@ -277,6 +264,9 @@ class ZipUploadService(
                         return@withContext ZipProcessingResult.Error(errorMessage)
                     }
                     "uploading", "processing" -> {
+                        // The server confirmed the job is still running. Its percentage can
+                        // stay unchanged for minutes; maxPollingTime bounds the whole job.
+                        currentCoroutineContext()[UploadDeadline]?.progressed()
                         // Continue polling
                         kotlinx.coroutines.delay(3000) // Poll every 3 seconds
                     }
@@ -304,4 +294,45 @@ class ZipUploadService(
         data class Success(val cid: String) : ZipProcessingResult()
         data class Error(val message: String) : ZipProcessingResult()
     }
+}
+
+private val ZIP_MEDIA_TYPE = "application/zip".toMediaType()
+
+/** Streams the file and reports how many of its bytes have been written so far. */
+internal fun File.asStreamingRequestBody(onSent: (Long) -> Unit): RequestBody {
+    return object : RequestBody() {
+        override fun contentType() = ZIP_MEDIA_TYPE
+
+        override fun contentLength() = length()
+
+        override fun writeTo(sink: BufferedSink) {
+            source().use { fileSource ->
+                var sent = 0L
+                while (true) {
+                    val read = fileSource.read(sink.buffer, 8192L)
+                    if (read == -1L) break
+                    sink.emitCompleteSegments()
+                    sent += read
+                    onSent(sent)
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Runs the call and reads its response. Cancelling the coroutine cancels the call:
+ * a running call's own timeout cannot be extended as the upload progresses.
+ */
+internal suspend fun <T> Call.await(read: (Response) -> T): T = suspendCancellableCoroutine { continuation ->
+    continuation.invokeOnCancellation { cancel() }
+    enqueue(object : Callback {
+        override fun onFailure(call: Call, e: IOException) {
+            continuation.resumeWith(Result.failure(e))
+        }
+
+        override fun onResponse(call: Call, response: Response) {
+            continuation.resumeWith(runCatching { response.use(read) })
+        }
+    })
 }
