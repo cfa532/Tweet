@@ -5338,18 +5338,55 @@ object HproseInstance {
             raw?.get("message") as? String ?: "The server did not confirm the edit"
         }
 
+        publishTweetEdit(tweet) {
+            it.content = content
+            if (attachments != null) it.attachments = attachments
+            if (isPrivate != null) it.isPrivate = isPrivate
+        }
+        adoptWriteRouteForReads(admin, entry)
+    }
+
+    /**
+     * Switch the app user's own tweet between public and private.
+     *
+     * The request flips whatever the server holds, so it is sent once and never
+     * retried: a request that timed out may still be applied. The new state is taken
+     * from the reply.
+     */
+    suspend fun toggleTweetPrivacy(tweet: Tweet) {
+        val author = appUser
+        val entry = "toggle_tweet_privacy"
+        val params = mapOf(
+            "aid" to appId,
+            "ver" to "last",
+            "version" to "v2",
+            "appuserid" to author.mid,
+            "tweetid" to tweet.mid
+        )
+        val raw = runWrite<Map<String, Any>>(author, "toggleTweetPrivacy", entry, params)
+        val isPrivate = unwrapV2Response<Map<String, Any>>(raw)?.get("isPrivate") as? Boolean
+        checkNotNull(isPrivate) {
+            raw?.get("message") as? String ?: "The server did not confirm the change"
+        }
+        publishTweetEdit(tweet) { it.isPrivate = isPrivate }
+        adoptWriteRouteForReads(author, entry)
+    }
+
+    /** Applies a change the server confirmed to this device's copies of the tweet. */
+    private suspend fun publishTweetEdit(tweet: Tweet, change: (Tweet) -> Unit) {
         val current = Tweet.findInstance(tweet.mid) ?: tweet
-        current.content = content
-        if (attachments != null) current.attachments = attachments
-        if (isPrivate != null) current.isPrivate = isPrivate
+        change(current)
         val updated = current.copy().also {
             it.rowTimestamp = current.rowTimestamp
             it.favoriteOverride = current.favoriteOverride
             it.bookmarkOverride = current.bookmarkOverride
         }
         updateCachedTweet(updated)
+        // The feed never carries private tweets; its saved copy still says public.
+        if (updated.isPrivate) {
+            TweetCacheManager.removeTweetFromCache(updated.mid, TweetCacheManager.getMainFeedCacheId(appUser.mid))
+        }
         TweetNotificationCenter.post(TweetEvent.TweetUpdated(updated))
-        adoptWriteRouteForReads(admin, entry)
     }
 
     /**

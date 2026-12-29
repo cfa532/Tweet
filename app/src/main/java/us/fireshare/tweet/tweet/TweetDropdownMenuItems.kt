@@ -14,6 +14,8 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.Link
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenuItem
@@ -35,6 +37,7 @@ import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.navigation.NavBackStackEntry
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers.IO
 import kotlinx.coroutines.Dispatchers.Main
 import kotlinx.coroutines.launch
@@ -255,6 +258,37 @@ fun TweetDropdownMenuItems(
                         else stringResource(R.string.pin),
                         color = MaterialTheme.colorScheme.surfaceTint
                     )
+                }
+            }
+        )
+        val privacyLabel = stringResource(if (tweet.isPrivate) R.string.make_public else R.string.make_private)
+        DropdownMenuItem(
+            onClick = {
+                onDismissRequest()
+                if (!requireAuthenticatedUser(context, navController, guestReminderText)) {
+                    return@DropdownMenuItem
+                }
+                // Outlives this screen: the change is applied even if the user leaves.
+                applicationScope.launch(IO) {
+                    try {
+                        HproseInstance.toggleTweetPrivacy(tweet)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        Timber.tag("TweetDropdownMenuItems").e(e, "Failed to change privacy of ${tweet.mid}")
+                        WriteFailures.report(R.string.privacy_update_failed)
+                    }
+                }
+            },
+            text = {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(
+                        imageVector = if (tweet.isPrivate) Icons.Filled.Public else Icons.Filled.Lock,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.surfaceTint
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(text = privacyLabel, color = MaterialTheme.colorScheme.surfaceTint)
                 }
             }
         )

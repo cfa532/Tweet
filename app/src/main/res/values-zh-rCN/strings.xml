@@ -120,6 +120,9 @@
     <string name="favorite_update_failed">点赞更新失败，请重试。</string>
     <string name="bookmark_update_failed">书签更新失败，请重试。</string>
     <string name="pin_update_failed">置顶更新失败，请重试。</string>
+    <string name="make_public">设为公开</string>
+    <string name="make_private">设为私密</string>
+    <string name="privacy_update_failed">隐私设置更新失败</string>
     <string name="post_your_reply">发布你的回复</string>
     <string name="reply">回复</string>
     <string name="delete_tweet">推文已删除</string>
