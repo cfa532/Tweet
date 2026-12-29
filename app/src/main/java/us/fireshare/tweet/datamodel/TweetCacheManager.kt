@@ -8,6 +8,7 @@ import androidx.compose.runtime.remember
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -178,11 +179,16 @@ object TweetCacheManager {
         }
 
     /**
-     * Drop one ranked page of a saved list before a server response refills it, so rows the
-     * server no longer returns at those ranks cannot survive in cache.
+     * Replace one ranked page of a saved list with a decoded server response, so rows the
+     * server no longer returns at those ranks cannot survive in cache. [rows] keeps the
+     * response's positions; a null is a rank with no stored row.
+     *
+     * Dropping the old rows and storing the new ones is one step that the caller's
+     * cancellation cannot split: leaving the screen in between left the page empty, and the
+     * next open had nothing to show until the server answered.
      */
-    suspend fun clearSavedListCachePage(cacheKey: MimeiId, page: Int, pageSize: Int) =
-        withContext(Dispatchers.IO) {
+    suspend fun replaceSavedListCachePage(cacheKey: MimeiId, page: Int, pageSize: Int, rows: List<Tweet?>) =
+        withContext(Dispatchers.IO + NonCancellable) {
             val from = savedListCacheTime(page, 0, pageSize)
             val to = savedListCacheTime(page + 1, 0, pageSize)
             synchronized(cacheLock) {
@@ -191,6 +197,16 @@ object TweetCacheManager {
                 }
             }
             HproseInstance.dao.deleteCachedTweetsInRange(cacheKey, from, to)
+            rows.forEachIndexed { index, tweet ->
+                if (tweet != null) {
+                    saveTweet(
+                        tweet,
+                        cacheKey,
+                        saveAuthor = false,
+                        timeCached = savedListCacheTime(page, index, pageSize)
+                    )
+                }
+            }
         }
 
     /** Persist a confirmed bookmark/favorite addition using the same ranks as server pages. */

@@ -25,7 +25,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -3168,12 +3170,10 @@ object HproseInstance {
             ?: throw IllegalStateException("Invalid $entry response for ${user.mid}")
 
         val cacheKey = savedListCacheId(user.mid, type)
-        // The response is authoritative for this ranked page, as in getUserTweetsByType.
-        TweetCacheManager.clearSavedListCachePage(cacheKey, pageNumber, pageSize)
         val isAppUserList = user.mid == appUser.mid
         val authorIds = linkedSetOf<MimeiId>()
-        rows.forEachIndexed { index, row ->
-            if (row == null || row["savedTweetUnavailable"] == true) return@forEachIndexed
+        val tweets = rows.map { row ->
+            if (row == null || row["savedTweetUnavailable"] == true) return@map null
             try {
                 val tweet = Tweet.decode(tweetPayload(row))
                 tweet.rowTimestamp = tweetRowTimestamp(row)
@@ -3182,17 +3182,15 @@ object HproseInstance {
                 if (isAppUserList) {
                     if (type == UserContentType.BOOKMARKS) tweet.isBookmarked = true else tweet.isFavorite = true
                 }
-                TweetCacheManager.saveTweet(
-                    tweet,
-                    cacheKey,
-                    saveAuthor = false,
-                    timeCached = TweetCacheManager.savedListCacheTime(pageNumber, index, pageSize)
-                )
                 authorIds.addAll(readAheadAuthorIds(tweet))
+                tweet
             } catch (e: Exception) {
                 Timber.tag("cacheSavedListPage").w("Skipping undecodable saved tweet: $e")
+                null
             }
         }
+        // The response is authoritative for this ranked page, as in getUserTweetsByType.
+        TweetCacheManager.replaceSavedListCachePage(cacheKey, pageNumber, pageSize, tweets)
         return CachedTweetPage(rows.size, authorIds)
     }
 
@@ -5191,15 +5189,7 @@ object HproseInstance {
             val cacheUserId = savedListCacheId(user.mid, type)
             val isSavedList = type == UserContentType.BOOKMARKS || type == UserContentType.FAVORITES
 
-            // Each response is authoritative for its ranked page of the saved-list cache:
-            // clear that page, then store every row at its absolute rank (below), so
-            // removed or nullified saved tweets cannot reappear on a cache-first render
-            // and pages written by the read-ahead keep their place.
-            if (response != null && isSavedList) {
-                TweetCacheManager.clearSavedListCachePage(cacheUserId, pageNumber, pageSize)
-            }
-
-            response?.mapIndexed { rowIndex, tweetJson ->
+            val decodedRows = response?.map { tweetJson ->
                 // A missing or unavailable tweet is not shown. Its slot stays null so the
                 // page keeps its size, which is how the list knows there are more pages.
                 if (tweetJson == null || tweetJson["savedTweetUnavailable"] == true) {
@@ -5209,7 +5199,6 @@ object HproseInstance {
                     try {
                         val tweet = Tweet.from(tweetPayload(tweetJson))
                         tweet.rowTimestamp = tweetRowTimestamp(tweetJson)
-                        var savedParentTweet: Tweet? = null
 
                         // Membership in the saved list is authoritative even when
                         // the access-node interaction flags are stale.
@@ -5226,6 +5215,35 @@ object HproseInstance {
                                 else -> Unit
                             }
                         }
+
+                        tweet.author = TweetCacheManager.getCachedUser(tweet.authorId)
+                        tweet
+                    } catch (e: Exception) {
+                        Timber.tag("getUserTweetsByType").e("Error decoding tweet: $e")
+                        null
+                    }
+                }
+            }
+
+            // Each response is authoritative for its ranked page of the saved-list cache.
+            // Store the page before the parent and author reads below: they can take many
+            // seconds, and leaving the screen meanwhile must not lose the cached page.
+            if (decodedRows != null) {
+                if (isSavedList) {
+                    TweetCacheManager.replaceSavedListCachePage(cacheUserId, pageNumber, pageSize, decodedRows)
+                } else {
+                    decodedRows.forEach { tweet ->
+                        if (tweet != null) TweetCacheManager.saveTweet(tweet, cacheUserId)
+                    }
+                }
+            }
+
+            decodedRows?.map { tweet ->
+                if (tweet == null) {
+                    null
+                } else {
+                    try {
+                        var savedParentTweet: Tweet? = null
 
                         // Reuse the existing quote-tweet presentation for a saved
                         // comment, with its immediate parent as embedded context.
@@ -5254,14 +5272,13 @@ object HproseInstance {
                                     savedParentTweet = parent
                                 }
                             } catch (e: Exception) {
+                                currentCoroutineContext().ensureActive()
                                 Timber.tag("getUserTweetsByType").w(e, "Parent unavailable for saved comment ${tweet.mid}")
                             }
                         }
 
-                        // IMPORTANT: Set cached author FIRST (immediate, fast)
-                        tweet.author = TweetCacheManager.getCachedUser(tweet.authorId)
-
-                        // Then fetch fresh author from server (slow network call)
+                        // The cached author is already set; fetchUser reads the server only
+                        // when none is cached.
                         val fetchedAuthor = fetchUser(tweet.authorId)
                         if (fetchedAuthor != null) {
                             tweet.author = fetchedAuthor
@@ -5272,26 +5289,15 @@ object HproseInstance {
                             Timber.tag("getUserTweetsByType").w("⚠️ Failed to get author for tweet ${tweet.mid}, authorId: ${tweet.authorId}")
                         }
 
-                        // Cache the tweet with appropriate cache ID
-                        // Bookmarks and favorites use special cache IDs to prevent main feed pollution
-                        if (isSavedList) {
-                            TweetCacheManager.saveTweet(
-                                tweet,
-                                cacheUserId,
-                                timeCached = TweetCacheManager.savedListCacheTime(pageNumber, rowIndex, pageSize)
-                            )
-                        } else {
-                            TweetCacheManager.saveTweet(tweet, cacheUserId)
-                        }
-                        Timber.tag("getUserTweetsByType").d("Cached tweet ${tweet.mid} under userId: $cacheUserId (type: ${type.value})")
-
                         tweet.copy().also { displayTweet ->
                             displayTweet.author = tweet.author
                             displayTweet.rowTimestamp = tweet.rowTimestamp
                             displayTweet.savedParentTweet = savedParentTweet
                         }
                     } catch (e: Exception) {
-                        Timber.tag("getUserTweetsByType").e("Error decoding tweet: $e")
+                        // Leaving the screen ends the read; it is not a missing tweet.
+                        currentCoroutineContext().ensureActive()
+                        Timber.tag("getUserTweetsByType").e("Error completing tweet: $e")
                         null
                     }
                 }

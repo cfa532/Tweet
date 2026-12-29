@@ -47,6 +47,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -820,7 +821,17 @@ private fun QuotePreviewCard(original: Tweet) {
         modifier = Modifier
             .padding(top = 8.dp)
             .fillMaxWidth()
-            .aspectRatio(2f)
+            // An attachment thumbnail fills a fixed 2:1 card. A text-only card fits its
+            // text, up to that same size (matches the iOS quote card).
+            .then(
+                if (attachment != null) Modifier.aspectRatio(2f)
+                else Modifier.layout { measurable, constraints ->
+                    val placeable = measurable.measure(
+                        constraints.copy(minHeight = 0, maxHeight = constraints.maxWidth / 2)
+                    )
+                    layout(placeable.width, placeable.height) { placeable.place(0, 0) }
+                }
+            )
             .clickable {
                 navController.navigate(original.detailRoute())
             },
@@ -838,7 +849,7 @@ private fun QuotePreviewCard(original: Tweet) {
                 )
             }
             Row(
-                modifier = Modifier.fillMaxWidth().weight(1f),
+                modifier = Modifier.fillMaxWidth().weight(1f, fill = attachment != null),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 if (attachment != null) {
@@ -878,22 +889,24 @@ private fun QuotePreviewCard(original: Tweet) {
                         }
                     }
                 }
-                // The fixed 2:1 card clips its text, but Compose still measures and lays
+                // The size-capped card clips its text, but Compose still measures and lays
                 // out every character it is given, so a long quoted document stalled the
                 // feed. Hand it a bounded prefix, far more than the card can show
                 // (matches the iOS quote card's bound).
                 val previewText = remember(original.title, original.content) {
-                    listOfNotNull(original.title, original.content)
-                        .filter { it.isNotBlank() }
+                    listOfNotNull(original.title?.trim(), original.content?.trim())
+                        .filter { it.isNotEmpty() }
                         .joinToString("\n\n")
                         .take(QUOTE_PREVIEW_MAX_CHARS)
                 }
-                Text(
-                    text = previewText,
-                    modifier = Modifier.weight(1f),
-                    style = MaterialTheme.typography.bodyMedium,
-                    overflow = TextOverflow.Ellipsis
-                )
+                if (previewText.isNotEmpty()) {
+                    Text(
+                        text = previewText,
+                        modifier = Modifier.weight(1f),
+                        style = MaterialTheme.typography.bodyMedium,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
             }
         }
     }
