@@ -13,6 +13,7 @@ import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.HourglassEmpty
 import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Public
@@ -24,6 +25,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -261,8 +263,19 @@ fun TweetDropdownMenuItems(
                 }
             }
         )
-        val privacyLabel = stringResource(if (tweet.isPrivate) R.string.make_public else R.string.make_private)
+        val privacyUpdates by HproseInstance.privacyUpdates.collectAsState()
+        val isUpdatingPrivacy = tweet.mid in privacyUpdates
+        val privacyLabel = stringResource(
+            when {
+                isUpdatingPrivacy -> R.string.privacy_updating
+                tweet.isPrivate -> R.string.make_public
+                else -> R.string.make_private
+            }
+        )
+        val privacyColor = if (isUpdatingPrivacy) MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)
+            else MaterialTheme.colorScheme.surfaceTint
         DropdownMenuItem(
+            enabled = !isUpdatingPrivacy,
             onClick = {
                 onDismissRequest()
                 if (!requireAuthenticatedUser(context, navController, guestReminderText)) {
@@ -283,12 +296,16 @@ fun TweetDropdownMenuItems(
             text = {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Icon(
-                        imageVector = if (tweet.isPrivate) Icons.Filled.Public else Icons.Filled.Lock,
+                        imageVector = when {
+                            isUpdatingPrivacy -> Icons.Filled.HourglassEmpty
+                            tweet.isPrivate -> Icons.Filled.Public
+                            else -> Icons.Filled.Lock
+                        },
                         contentDescription = null,
-                        tint = MaterialTheme.colorScheme.surfaceTint
+                        tint = privacyColor
                     )
                     Spacer(modifier = Modifier.width(8.dp))
-                    Text(text = privacyLabel, color = MaterialTheme.colorScheme.surfaceTint)
+                    Text(text = privacyLabel, color = privacyColor)
                 }
             }
         )

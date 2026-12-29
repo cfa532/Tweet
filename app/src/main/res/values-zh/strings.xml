@@ -174,6 +174,7 @@
     <string name="pin_update_failed">置頂更新失敗，請重試。</string>
     <string name="make_public">設為公開</string>
     <string name="make_private">設為私人</string>
+    <string name="privacy_updating">更新中…</string>
     <string name="privacy_update_failed">隱私設定更新失敗</string>
     <string name="followings">關注中</string>
     <string name="guest_reminder">請登入或註冊</string>

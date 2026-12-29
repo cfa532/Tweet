@@ -134,6 +134,7 @@
     <string name="pin_update_failed">Pin update failed. Please try again.</string>
     <string name="make_public">Make Public</string>
     <string name="make_private">Make Private</string>
+    <string name="privacy_updating">Updating…</string>
     <string name="privacy_update_failed">Failed to update privacy setting</string>
     <string name="post_your_reply">Post your reply</string>
     <string name="reply">Reply</string>

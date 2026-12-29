@@ -111,6 +111,7 @@
     <string name="pin_update_failed">ピン留めを更新できませんでした。もう一度お試しください。</string>
     <string name="make_public">公開にする</string>
     <string name="make_private">非公開にする</string>
+    <string name="privacy_updating">更新中…</string>
     <string name="privacy_update_failed">公開設定を更新できませんでした</string>
     <string name="your_favorites">あなたのお気に入り</string>
     <string name="fans_at_username">%sのフォロワー</string>

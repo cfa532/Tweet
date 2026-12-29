@@ -29,6 +29,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.getAndUpdate
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.sync.Mutex
@@ -5346,14 +5348,20 @@ object HproseInstance {
         adoptWriteRouteForReads(admin, entry)
     }
 
+    /** Tweets whose privacy change is waiting for the server's reply. */
+    private val _privacyUpdates = MutableStateFlow<Set<MimeiId>>(emptySet())
+    val privacyUpdates: StateFlow<Set<MimeiId>> = _privacyUpdates.asStateFlow()
+
     /**
      * Switch the app user's own tweet between public and private.
      *
      * The request flips whatever the server holds, so it is sent once and never
      * retried: a request that timed out may still be applied. The new state is taken
-     * from the reply.
+     * from the reply. A second request before the reply would undo the first, so it is
+     * ignored; menus disable the item meanwhile through [privacyUpdates].
      */
     suspend fun toggleTweetPrivacy(tweet: Tweet) {
+        if (tweet.mid in _privacyUpdates.getAndUpdate { it + tweet.mid }) return
         val author = appUser
         val entry = "toggle_tweet_privacy"
         val params = mapOf(
@@ -5363,24 +5371,33 @@ object HproseInstance {
             "appuserid" to author.mid,
             "tweetid" to tweet.mid
         )
-        val raw = runWrite<Map<String, Any>>(author, "toggleTweetPrivacy", entry, params)
-        val isPrivate = unwrapV2Response<Map<String, Any>>(raw)?.get("isPrivate") as? Boolean
-        checkNotNull(isPrivate) {
-            raw?.get("message") as? String ?: "The server did not confirm the change"
+        try {
+            val raw = runWrite<Map<String, Any>>(author, "toggleTweetPrivacy", entry, params)
+            val isPrivate = unwrapV2Response<Map<String, Any>>(raw)?.get("isPrivate") as? Boolean
+            checkNotNull(isPrivate) {
+                raw?.get("message") as? String ?: "The server did not confirm the change"
+            }
+            publishTweetEdit(tweet) { it.isPrivate = isPrivate }
+        } finally {
+            _privacyUpdates.update { it - tweet.mid }
         }
-        publishTweetEdit(tweet) { it.isPrivate = isPrivate }
         adoptWriteRouteForReads(author, entry)
     }
 
-    /** Applies a change the server confirmed to this device's copies of the tweet. */
+    /**
+     * Applies a change the server confirmed to this device's copies of the tweet.
+     * The change goes on a new copy: a list may hold the current one, and editing that in
+     * place makes the updated list compare equal to the old, so its row is never redrawn.
+     */
     private suspend fun publishTweetEdit(tweet: Tweet, change: (Tweet) -> Unit) {
         val current = Tweet.findInstance(tweet.mid) ?: tweet
-        change(current)
         val updated = current.copy().also {
             it.rowTimestamp = current.rowTimestamp
             it.favoriteOverride = current.favoriteOverride
             it.bookmarkOverride = current.bookmarkOverride
+            change(it)
         }
+        Tweet.replaceInstance(updated)
         updateCachedTweet(updated)
         // The feed never carries private tweets; its saved copy still says public.
         if (updated.isPrivate) {

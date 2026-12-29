@@ -223,6 +223,11 @@ data class Tweet(
             }
         }
 
+        /** Make [tweet] the shared snapshot, leaving the previous one untouched. */
+        fun replaceInstance(tweet: Tweet) {
+            synchronized(instanceLock) { instances[tweet.mid] = tweet }
+        }
+
         /** Replace the shared snapshot without mutating a tweet already held by a UI list. */
         fun replaceFromDetail(dict: Map<String, Any>, author: User, readNodeUrl: String?): Tweet {
             val tweet = decode(dict).apply {
