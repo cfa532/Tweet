@@ -2,6 +2,7 @@ package us.fireshare.tweet.widget
 
 import androidx.compose.ui.res.stringResource
 import android.app.DownloadManager
+import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -527,11 +528,11 @@ private fun presentDocumentViewer(context: Context, file: File, onDismiss: () ->
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
 
-        if (intent.resolveActivity(context.packageManager) != null) {
-            context.startActivity(intent)
-        } else {
-            Toast.makeText(context, context.getString(R.string.no_app_to_open_file), Toast.LENGTH_SHORT).show()
-        }
+        // Do not ask resolveActivity() first: since Android 11 it hides apps this
+        // manifest does not declare, so it reports none even when one is installed.
+        context.startActivity(intent)
+    } catch (e: ActivityNotFoundException) {
+        Toast.makeText(context, context.getString(R.string.no_app_to_open_file), Toast.LENGTH_SHORT).show()
     } catch (e: Exception) {
         Timber.e(e, "DocumentAttachmentsView: Failed to open document")
         Toast.makeText(context, context.getString(R.string.failed_to_open_document), Toast.LENGTH_SHORT).show()
